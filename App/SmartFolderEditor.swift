@@ -107,8 +107,8 @@ struct SmartFolderEditorView: View {
                             Text(folder.query).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.nmMuted).lineLimit(2)
                         }
                     }
+                    .listRowBackground(Color.nmPanel)
                 }
-                .listRowBackground(Color.nmPanel)
                 .onDelete { folders.remove(atOffsets: $0) }
                 .onMove { folders.move(fromOffsets: $0, toOffset: $1) }
                 if version != nil && folders.isEmpty {
