@@ -1,7 +1,14 @@
 # NotMuch Rust for iPhone
 
-This is a native SwiftUI smoke test for iPhone running iOS 17 or later. It
-opens one screen. A future mail client will talk to the existing Rust server.
+This native SwiftUI client runs on iPhone with iOS 17 or later. Connect the
+iPhone to Tailscale using the same login that generated the pairing code.
+Enter the server’s HTTPS address and pairing code, or tap **Scan pairing QR
+code** to fill both fields. Check the displayed server address, then tap
+**Pair and show mail**.
+
+The app shows the 20 most recent messages across the store. Pull down to
+refresh. The server session is saved in this device’s Keychain. Use
+**Disconnect** to remove the saved login from the app.
 
 In the public GitHub repository, open **Actions → Build iPhone IPA → Run
 workflow**. On a successful run, download the artifact and extract the IPA.
