@@ -37,9 +37,9 @@ produce the same IPA in `dist/`.
 
 ## Comparing screens with the PWA
 
-Every push to a `feat/` branch runs **iPhone screenshots**. Its
-`iphone-screenshots` artifact holds each main screen in light and dark
-appearance, rendered by a Debug build from `UITests/Fixtures/mail.json`. This
+Every push to a `feat/` branch runs **Test iPhone app**. Once the unit tests
+pass, its screenshots job publishes the `iphone-screenshots` artifact: each main
+screen in light and dark appearance, rendered by a Debug build from `UITests/Fixtures/mail.json`. This
 disposable fixture data replaces the server, so no session or real mail is
 involved. To capture the PWA with the same data and pair the two sets
 side by side, run:
