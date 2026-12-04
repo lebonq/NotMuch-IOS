@@ -230,8 +230,13 @@ struct SearchView: View {
         }
         if loading {
             ProgressView()
-        } else if results?.hasMore == true {
-            Button("Load more") { Task { await loadMore() } }
+        } else if results?.hasMore == true && error == nil {
+            // Infinite scroll: the next page loads as soon as the end of the list shows.
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.nmBackground)
+                .listRowSeparator(.hidden)
+                .onAppear { Task { await loadMore() } }
         } else if (results?.rows.isEmpty ?? true) && error == nil {
             ContentUnavailableView("No messages", systemImage: "tray")
         }

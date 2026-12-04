@@ -266,8 +266,13 @@ struct MailboxView: View {
             }
             if loading {
                 ProgressView("Loading mail")
-            } else if hasMore {
-                Button("Load more") { Task { await load(reset: false) } }
+            } else if hasMore && error == nil {
+                // Infinite scroll: the next page loads as soon as the end of the list shows.
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.nmBackground)
+                    .listRowSeparator(.hidden)
+                    .onAppear { Task { await load(reset: false) } }
             } else if rows.isEmpty && error == nil && loadedPage >= 0 && skipped == 0 {
                 ContentUnavailableView("No messages", systemImage: "tray")
             }
