@@ -132,13 +132,14 @@ private struct IsolatedMailWebView: UIViewRepresentable {
     /// so its own backgrounds reach the edges; other mails keep the text margin.
     static let fitScript = """
     (function () {
+      var viewWidth = 0;
       function fit() {
         var root = document.documentElement, body = document.body;
         if (!root || !body) { return; }
         root.style.removeProperty('zoom');
         body.style.setProperty('padding', '0', 'important');
         body.style.setProperty('margin', '0', 'important');
-        var available = window.innerWidth, needed = root.scrollWidth;
+        var available = viewWidth || window.innerWidth, needed = root.scrollWidth;
         if (needed > available + 1) {
           root.style.setProperty('zoom', String(available / needed));
         } else {
@@ -147,6 +148,9 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         }
         window.webkit.messageHandlers.mailLayout.postMessage(needed);
       }
+      // The app passes the web view's real width: WebKit may widen the layout viewport
+      // to overflowing content, which would make innerWidth match the content.
+      window.__notmuchFit = function (width) { viewWidth = width; fit(); };
       fit();
       window.addEventListener('load', fit);
       window.addEventListener('resize', fit);
@@ -212,6 +216,7 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         private var loadedDocument = false
         private weak var webView: WKWebView?
         private var observation: NSKeyValueObservation?
+        private var fittedWidth: CGFloat = 0
 
         init(onHeight: @escaping (CGFloat) -> Void, onLoaded: @escaping () -> Void, onLink: @escaping (URL) -> Void) {
             self.onHeight = onHeight
@@ -233,6 +238,13 @@ private struct IsolatedMailWebView: UIViewRepresentable {
 
         /// The native content height is the source of truth; it follows image loads and width changes.
         func measure() {
+            if let view = webView, view.bounds.width > 0, abs(view.bounds.width - fittedWidth) > 0.5 {
+                fittedWidth = view.bounds.width
+                view.evaluateJavaScript(
+                    "window.__notmuchFit && window.__notmuchFit(\(Double(fittedWidth)))",
+                    in: nil, in: .defaultClient, completionHandler: nil
+                )
+            }
             guard let height = webView?.scrollView.contentSize.height, height > 0 else { return }
             DispatchQueue.main.async { [weak self] in self?.onHeight(height) }
         }
@@ -242,6 +254,8 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // Measurements before this point may have run before the fit script existed.
+            fittedWidth = 0
             measure()
             DispatchQueue.main.async { [weak self] in self?.onLoaded() }
         }
