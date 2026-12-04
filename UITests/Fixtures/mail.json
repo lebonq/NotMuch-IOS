@@ -16,7 +16,9 @@
      "durable_compose",
      "durable_operations",
      "smart_folders",
-     "logical_replay"
+     "logical_replay",
+     "physical_operations",
+     "contact_book"
     ],
     "actions": [
      "archive",
@@ -30,7 +32,8 @@
     "permissions": [
      "mail_read",
      "mail_write",
-     "compose"
+     "compose",
+     "admin"
     ],
     "limits": {
      "search_page_size": 50,
@@ -42,13 +45,44 @@
    "json": [
     {
      "name": "Personal",
-     "email": "alex@example.test"
+     "email": "alex@example.test",
+     "display_name": "Alex",
+     "folder": "personal",
+     "query": null,
+     "sending_profile": "smtp-personal",
+     "sync_profile": "imap-personal",
+     "offline": false,
+     "sending_available": true,
+     "sync_available": true,
+     "dependencies": {
+      "rules": 1,
+      "signature": true,
+      "identity_templates": [],
+      "muted": false
+     }
     },
     {
      "name": "Work",
-     "email": "alex@work.example.test"
+     "email": "alex@work.example.test",
+     "display_name": "Alex Martin",
+     "folder": null,
+     "query": "to:work.example.test",
+     "sending_profile": "smtp-work",
+     "sync_profile": "imap-work",
+     "offline": false,
+     "sending_available": true,
+     "sync_available": true,
+     "dependencies": {
+      "rules": 0,
+      "signature": false,
+      "identity_templates": [],
+      "muted": false
+     }
     }
-   ]
+   ],
+   "headers": {
+    "ETag": "\"accounts-v1\""
+   }
   },
   "GET /mailboxes": {
    "json": [
@@ -238,7 +272,8 @@
         }
        ],
        "display_warnings": [],
-       "body_error": null
+       "body_error": null,
+       "has_unsubscribe": true
       },
       "body": "Here are the first sketches for Thursday. The second option is ready for review.\n\nBest,\nStudio North",
       "folded_body": "Here are the first sketches for Thursday. The second option is ready for review.",
@@ -265,7 +300,8 @@
        "cc": [],
        "attachments": [],
        "display_warnings": [],
-       "body_error": null
+       "body_error": null,
+       "has_unsubscribe": true
       },
       "body": "Thanks! I prefer the second option.\n\n> Here are the first sketches for Thursday.",
       "folded_body": "Thanks! I prefer the second option.",
@@ -389,6 +425,9 @@
       "camille@example.test"
      ]
     }
+   },
+   "headers": {
+    "ETag": "\"contacts-v1\""
    }
   },
   "GET /sync/status": {
@@ -491,6 +530,228 @@
   "GET /health": {
    "json": {
     "status": "ok"
+   }
+  },
+  "GET /accounts/*": {
+   "json": {
+    "name": "Personal",
+    "email": "alex@example.test",
+    "display_name": "Alex",
+    "folder": "personal",
+    "query": null,
+    "sending_profile": "smtp-personal",
+    "sync_profile": "imap-personal",
+    "offline": false,
+    "sending_available": true,
+    "sync_available": true,
+    "dependencies": {
+     "rules": 1,
+     "signature": true,
+     "identity_templates": [],
+     "muted": false
+    }
+   },
+   "headers": {
+    "ETag": "\"account-personal-v1\""
+   }
+  },
+  "GET /account-statistics": {
+   "json": {
+    "shared": 4,
+    "accounts": {
+     "Personal": {
+      "counts": {
+       "total": 2,
+       "unread": 1,
+       "inbox": 2,
+       "sent": 1,
+       "received": [
+        0,
+        1,
+        0,
+        0,
+        2,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        3,
+        0,
+        1
+       ]
+      },
+      "error": null
+     },
+     "Work": {
+      "counts": {
+       "total": 2,
+       "unread": 1,
+       "inbox": 1,
+       "sent": 0,
+       "received": [
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        1,
+        0
+       ]
+      },
+      "error": null
+     }
+    }
+   }
+  },
+  "GET /service-profiles": {
+   "json": [
+    {
+     "id": "smtp-personal",
+     "label": "Personal SMTP",
+     "kind": "sending",
+     "version": "1",
+     "available": true,
+     "permitted_addresses": [
+      "alex@example.test"
+     ]
+    },
+    {
+     "id": "smtp-work",
+     "label": "Work SMTP",
+     "kind": "sending",
+     "version": "1",
+     "available": true,
+     "permitted_addresses": [
+      "alex@work.example.test"
+     ]
+    },
+    {
+     "id": "imap-personal",
+     "label": "Personal IMAP",
+     "kind": "sync",
+     "version": "1",
+     "available": true,
+     "permitted_addresses": []
+    },
+    {
+     "id": "imap-work",
+     "label": "Work IMAP",
+     "kind": "sync",
+     "version": "1",
+     "available": true,
+     "permitted_addresses": []
+    }
+   ]
+  },
+  "GET /rules": {
+   "json": {
+    "Personal": [
+     {
+      "prefix": "list/",
+      "query": null,
+      "tag": "project"
+     }
+    ]
+   },
+   "headers": {
+    "ETag": "\"config-v1\""
+   }
+  },
+  "GET /messages/*/inspection": {
+   "json": {
+    "links": [],
+    "section": "headers",
+    "text": "From: Studio North <studio@example.test>\nTo: alex@example.test\nSubject: Project update\nDate: Wed, 18 Nov 2026 09:42:00 +0000\nMessage-ID: <one@example.test>\nList-Unsubscribe: <https://lists.example.test/unsubscribe/abc123>\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"fixture-boundary\"\n",
+    "parts": [
+     {
+      "index": 1,
+      "parent": null,
+      "mime_type": "multipart/mixed",
+      "disposition": "",
+      "name": null,
+      "size": 483900,
+      "displayed": false
+     },
+     {
+      "index": 2,
+      "parent": 1,
+      "mime_type": "text/plain",
+      "disposition": "inline",
+      "name": null,
+      "size": 212,
+      "displayed": true
+     },
+     {
+      "index": 3,
+      "parent": 1,
+      "mime_type": "application/pdf",
+      "disposition": "attachment",
+      "name": "sketches.pdf",
+      "size": 482113,
+      "displayed": false
+     }
+    ],
+    "next_offset": null,
+    "truncated": false,
+    "error": null
+   }
+  },
+  "GET /messages/*/unsubscribe": {
+   "json": [
+    {
+     "url": "https://lists.example.test/unsubscribe/abc123",
+     "label": "Unsubscribe from Studio North updates"
+    }
+   ]
+  },
+  "GET /messages/*/copies": {
+   "json": {
+    "copies": [
+     {
+      "copy_id": "copy-1",
+      "message_id": "one@example.test",
+      "size": 483900,
+      "label": "Personal / Inbox"
+     },
+     {
+      "copy_id": "copy-2",
+      "message_id": "one@example.test",
+      "size": 483900,
+      "label": "Personal / Archive 2026"
+     }
+    ]
+   }
+  },
+  "GET /mail-folders": {
+   "json": {
+    "folders": [
+     {
+      "id": "folder-inbox",
+      "label": "Personal / Inbox"
+     },
+     {
+      "id": "folder-archive",
+      "label": "Personal / Archive 2026"
+     },
+     {
+      "id": "folder-projects",
+      "label": "Personal / Projects"
+     },
+     {
+      "id": "folder-work",
+      "label": "Work / Inbox"
+     }
+    ],
+    "next_offset": null
    }
   }
  }

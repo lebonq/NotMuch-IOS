@@ -6,6 +6,7 @@ import XCTest
 final class ScreenshotTests: XCTestCase {
     private enum Screen: String, CaseIterable {
         case inbox, mailboxes, reader, labels, compose, outbox, settings
+        case details, move, labelManager, smartFolders, contacts, accounts, movesReview
     }
 
     override func setUp() {
@@ -21,6 +22,13 @@ final class ScreenshotTests: XCTestCase {
     func testCompose() throws { try captureBothThemes(.compose) }
     func testOutbox() throws { try captureBothThemes(.outbox) }
     func testSettings() throws { try captureBothThemes(.settings) }
+    func testDetails() throws { try captureBothThemes(.details) }
+    func testMove() throws { try captureBothThemes(.move) }
+    func testLabelManager() throws { try captureBothThemes(.labelManager) }
+    func testSmartFolders() throws { try captureBothThemes(.smartFolders) }
+    func testContacts() throws { try captureBothThemes(.contacts) }
+    func testAccounts() throws { try captureBothThemes(.accounts) }
+    func testMovesReview() throws { try captureBothThemes(.movesReview) }
 
     private func captureBothThemes(_ screen: Screen) throws {
         let fixtures = try fixtureText()
@@ -53,8 +61,11 @@ final class ScreenshotTests: XCTestCase {
         case .labels:
             app.buttons["Mail options"].tap()
             app.buttons["Select messages"].tap()
-            row("Studio North", in: app).tap()
-            app.buttons["1 selected"].tap()
+            // In selection mode the row label starts with the selection icon, so match by containment.
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio North")).firstMatch.tap()
+            let selected = app.buttons["1 selected"]
+            XCTAssertTrue(selected.waitForExistence(timeout: 5), "Row was not selected")
+            selected.tap()
             app.buttons["Labels"].tap()
             XCTAssertTrue(app.navigationBars["Labels"].waitForExistence(timeout: 10))
         case .compose:
@@ -67,9 +78,61 @@ final class ScreenshotTests: XCTestCase {
             app.buttons["Mail options"].tap()
             app.buttons["Settings"].tap()
             XCTAssertTrue(app.navigationBars.element.waitForExistence(timeout: 10))
+        case .details:
+            try openMessageAction("Message details…", in: app)
+            XCTAssertTrue(element("List-Unsubscribe", in: app).waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["Unsubscribe from Studio North updates"].waitForExistence(timeout: 10)
+                          || element("Unsubscribe from Studio North updates", in: app).waitForExistence(timeout: 5))
+        case .move:
+            try openMessageAction("Move to folder…", in: app)
+            let copy = app.switches.firstMatch
+            XCTAssertTrue(copy.waitForExistence(timeout: 10), "Copies did not load")
+            copy.tap()
+            let folder = row("Personal / Projects", in: app)
+            XCTAssertTrue(folder.waitForExistence(timeout: 10), "Folders did not load")
+            folder.tap()
+            XCTAssertTrue(app.buttons["Preview"].isEnabled, "Preview should be enabled")
+        case .labelManager:
+            try openSettingsLink("Labels", in: app)
+            XCTAssertTrue(app.navigationBars["Labels"].waitForExistence(timeout: 10))
+        case .smartFolders:
+            try openSettingsLink("Smart folders", in: app)
+            XCTAssertTrue(element("tag:project", in: app).waitForExistence(timeout: 10))
+        case .contacts:
+            try openSettingsLink("Contacts", in: app)
+            XCTAssertTrue(element("Camille Laurent", in: app).waitForExistence(timeout: 10))
+        case .accounts:
+            try openSettingsLink("Accounts and sending identities", in: app)
+            XCTAssertTrue(element("alex@work.example.test", in: app).waitForExistence(timeout: 10))
+        case .movesReview:
+            try openSettingsLink("Moves to review", in: app)
+            XCTAssertTrue(element("No moves to review.", in: app).waitForExistence(timeout: 10))
         }
         // Let sheets, menus and navigation transitions finish before capturing.
         Thread.sleep(forTimeInterval: 1.2)
+    }
+
+    /// Reader → "Message actions" menu → the named item.
+    private func openMessageAction(_ title: String, in app: XCUIApplication) throws {
+        row("Studio North", in: app).tap()
+        XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
+        let menu = app.buttons["Message actions"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "Message actions menu is missing")
+        menu.tap()
+        let item = app.buttons[title]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "\(title) is missing from the menu")
+        item.tap()
+    }
+
+    /// Mailbox options → Settings → a navigation link in the settings list.
+    private func openSettingsLink(_ title: String, in app: XCUIApplication) throws {
+        app.buttons["Mail options"].tap()
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars.element.waitForExistence(timeout: 10))
+        let link = app.buttons[title].firstMatch
+        for _ in 0..<5 where !link.isHittable { app.swipeUp() }
+        XCTAssertTrue(link.waitForExistence(timeout: 5), "\(title) is missing from Settings")
+        link.tap()
     }
 
     /// SwiftUI merges a button's texts into one accessibility label, so match by containment.

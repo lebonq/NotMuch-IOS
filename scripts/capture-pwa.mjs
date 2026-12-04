@@ -99,6 +99,57 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
     await capture('settings');
   });
+  // Milestone 2 screens. Each starts from a fresh load so one failed step cannot leave a sheet open.
+  const fresh = async () => {
+    await page.goto('/');
+    // The app restores the last view on reload, so return to the mailbox explicitly.
+    const mail = page.getByRole('navigation').getByRole('button', { name: 'Mail', exact: true });
+    if (await mail.isVisible()) await mail.click();
+    await page.locator('.mail-row').first().waitFor({ timeout: 8000 });
+  };
+  const openReader = async () => {
+    await fresh();
+    await page.locator('.mail-row').first().click();
+    await page.getByText('Thanks! I prefer the second option.').first().waitFor({ timeout: 5000 });
+  };
+  const openSettings = async (row) => {
+    await fresh();
+    await page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
+    await page.locator('.settings-row', { hasText: row }).first().click();
+  };
+  await step('details', async () => {
+    await openReader();
+    await page.getByLabel('Message actions').first().click();
+    await page.getByRole('button', { name: 'Message details' }).click();
+    await page.getByText('sketches.pdf').first().waitFor({ timeout: 5000 });
+    await capture('details');
+  });
+  await step('move', async () => {
+    await openReader();
+    await page.getByLabel('More actions').click();
+    await page.getByRole('button', { name: 'Move to folder' }).click();
+    await page.locator('.copy-row input[type=checkbox]').first().check();
+    await page.locator('#move-destination').selectOption({ label: 'Personal / Projects' });
+    await capture('move');
+  });
+  await step('labelManager', async () => {
+    await openSettings('Labels');
+    await capture('labelManager');
+  });
+  await step('smartFolders', async () => {
+    await openSettings('Smart folders');
+    await capture('smartFolders');
+  });
+  await step('contacts', async () => {
+    await openSettings('Contacts');
+    await page.getByRole('heading', { name: 'Contacts' }).waitFor({ timeout: 5000 });
+    await capture('contacts');
+  });
+  await step('accounts', async () => {
+    await openSettings('Accounts and sending identities');
+    await page.getByRole('heading', { name: 'Accounts' }).waitFor({ timeout: 5000 });
+    await capture('accounts');
+  });
   await context.close();
 }
 await browser.close();
