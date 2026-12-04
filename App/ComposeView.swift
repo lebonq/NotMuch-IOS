@@ -657,7 +657,7 @@ struct OutboxView: View {
                 if !queued.isEmpty {
                     Section {
                         ForEach(queued) { item in
-                            queuedRow(item)
+                            queuedRow(item).listRowBackground(Color.nmBackground)
                         }
                     } header: {
                         SectionHeader("Queued").listRowInsets(EdgeInsets())
@@ -678,6 +678,7 @@ struct OutboxView: View {
                                         .disabled(receipt != nil)
                                 }
                             }
+                            .listRowBackground(Color.nmBackground)
                         }
                     } header: {
                         SectionHeader("Deliveries").listRowInsets(EdgeInsets())
@@ -689,6 +690,7 @@ struct OutboxView: View {
                             dismiss()
                             onEdit(ComposeTarget(mode: "reopen", draftID: item.id))
                         } label: { title(item) }
+                        .listRowBackground(Color.nmBackground)
                     }
                 } header: {
                     SectionHeader("Drafts").listRowInsets(EdgeInsets())
@@ -769,7 +771,7 @@ struct OutboxView: View {
         .padding(12)
         .background(Color.nmWarnSoft, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmWarn.opacity(0.5), lineWidth: 1))
-        .listRowBackground(Color.clear)
+        .listRowBackground(Color.nmBackground)
         .listRowSeparator(.hidden)
     }
 

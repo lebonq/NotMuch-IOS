@@ -173,18 +173,18 @@ struct AccountsManager: View {
                         Spacer(minLength: 0)
                     }
                     .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                    .listRowBackground(Color.nmBackground)
                 }
                 if let error { Text(error).foregroundStyle(Color.nmError) }
                 if !isAdmin {
                     Text("Only server administrators can create, change or remove accounts. You can view them here.")
                         .font(.footnote).foregroundStyle(Color.nmMuted)
                         .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
+                        .listRowBackground(Color.nmBackground)
                 }
                 if loaded && accounts.isEmpty {
                     Text("No accounts configured.").foregroundStyle(Color.nmMuted)
-                        .listRowBackground(Color.clear)
+                        .listRowBackground(Color.nmBackground)
                 }
                 ForEach(accounts) { account in
                     NavigationLink {
@@ -196,7 +196,7 @@ struct AccountsManager: View {
                         AccountRow(account: account, entry: statistics?.accounts[account.name])
                     }
                     .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                    .listRowBackground(Color.nmBackground)
                     .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
                 }
                 if isAdmin {
@@ -209,12 +209,13 @@ struct AccountsManager: View {
                     .controlSize(.large)
                     .disabled(listVersion == nil)
                     .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                    .listRowBackground(Color.nmBackground)
                 }
-            } footer: {
-                Text("One shared mailbox database \u{00B7} removing an account never deletes mail")
-                    .font(.system(size: 12)).foregroundStyle(Color.nmFaint)
             }
+            Text("One shared mailbox database \u{00B7} removing an account never deletes mail")
+                .font(.system(size: 12)).foregroundStyle(Color.nmFaint)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.nmBackground)
         }
         .listStyle(.plain)
         .nmScreenBackground()

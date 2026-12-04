@@ -228,14 +228,14 @@ struct ContactsEditor: View {
                         .frame(height: 36)
                         .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
                         .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
-                        .listRowBackground(Color.clear)
+                        .listRowBackground(Color.nmBackground)
                 }
                 if !book.groups.isEmpty {
-                    Section { groupChips(book).listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
+                    Section { groupChips(book).listRowInsets(EdgeInsets()).listRowBackground(Color.nmBackground) }
                 }
                 peopleSection(book)
                 groupsSection(book)
-                Section { transferRows.listRowBackground(Color.clear) }
+                Section { transferRows.listRowBackground(Color.nmBackground) }
             } else if error == nil { ProgressView() }
         }
         .navigationTitle("Contacts")
@@ -317,7 +317,7 @@ struct ContactsEditor: View {
         return ForEach(letters, id: \.self) { key in
             Section {
                 ForEach(visible.filter { firstLetter($0.entry) == key }) { item in
-                    contactRow(item, book: book)
+                    contactRow(item, book: book).listRowBackground(Color.nmBackground)
                 }
             } header: { SectionHeader(key) }
         }

@@ -166,6 +166,7 @@ struct MailboxView: View {
                 DecisionBanner(text: decisionText, action: "Review") { showOutbox = true }
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
+                    .listRowBackground(Color.nmBackground)
             }
             if let error {
                 Text(error).foregroundStyle(.red)
@@ -187,12 +188,13 @@ struct MailboxView: View {
                 Text("Unreadable messages: \(skipped)").foregroundStyle(.secondary)
             }
             ForEach(groups, id: \.title) { group in
-                Section {
-                    ForEach(group.items) { row in
-                        mailRow(row)
-                    }
-                } header: {
-                    SectionHeader(group.title)
+                SectionHeader(group.title)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.nmBackground)
+                ForEach(group.items) { row in
+                    mailRow(row)
+                        .listRowBackground(Color.nmBackground)
                 }
             }
             if loading {
@@ -206,6 +208,7 @@ struct MailboxView: View {
         .listStyle(.plain)
         .listSectionSpacing(.compact)
         .environment(\.defaultMinListHeaderHeight, 0)
+        .environment(\.defaultMinListRowHeight, 1)
         .nmScreenBackground()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -315,6 +318,7 @@ struct MailboxView: View {
             }
         }
         .listRowSeparator(.hidden)
+        .listRowBackground(Color.nmBackground)
     }
 
     private var title: String {

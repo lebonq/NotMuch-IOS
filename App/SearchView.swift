@@ -107,6 +107,7 @@ struct SearchView: View {
                 searchField
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 4, trailing: 14))
+                    .listRowBackground(Color.nmBackground)
                 ChipFlow {
                     ForEach(Self.operators, id: \.self) { op in
                         Button {
@@ -124,6 +125,7 @@ struct SearchView: View {
                 }
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+                .listRowBackground(Color.nmBackground)
                 if let error {
                     Text(error).foregroundStyle(.red)
                 }
@@ -139,6 +141,7 @@ struct SearchView: View {
             .listStyle(.plain)
             .listSectionSpacing(.compact)
             .environment(\.defaultMinListHeaderHeight, 0)
+            .environment(\.defaultMinListRowHeight, 1)
             .nmScreenBackground()
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
@@ -214,13 +217,15 @@ struct SearchView: View {
         }
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
+        .listRowBackground(Color.nmBackground)
         ForEach(groups, id: \.title) { group in
-            Section {
-                ForEach(group.items) { row in
-                    resultRow(row)
-                }
-            } header: {
-                SectionHeader(group.title).listRowInsets(EdgeInsets())
+            SectionHeader(group.title)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.nmBackground)
+            ForEach(group.items) { row in
+                resultRow(row)
+                    .listRowBackground(Color.nmBackground)
             }
         }
         if loading {
@@ -250,6 +255,7 @@ struct SearchView: View {
                                 .lineLimit(1)
                         }
                     }
+                    .listRowBackground(Color.nmBackground)
                 }
             } header: {
                 SectionHeader("Saved searches")
@@ -270,6 +276,7 @@ struct SearchView: View {
                                 .lineLimit(1)
                         }
                     }
+                    .listRowBackground(Color.nmBackground)
                 }
             } header: {
                 SectionHeader("Recent")
