@@ -137,6 +137,8 @@ struct SearchView: View {
                 }
             }
             .listStyle(.plain)
+            .listSectionSpacing(.compact)
+            .environment(\.defaultMinListHeaderHeight, 0)
             .nmScreenBackground()
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
@@ -218,7 +220,7 @@ struct SearchView: View {
                     resultRow(row)
                 }
             } header: {
-                SectionHeader(group.title)
+                SectionHeader(group.title).listRowInsets(EdgeInsets())
             }
         }
         if loading {

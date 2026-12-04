@@ -239,6 +239,7 @@ struct ContactsEditor: View {
             } else if error == nil { ProgressView() }
         }
         .navigationTitle("Contacts")
+        .navigationBarTitleDisplayMode(.inline)
         .listStyle(.plain)
         .nmScreenBackground()
         .toolbar {

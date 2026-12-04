@@ -118,6 +118,7 @@ struct OfflineCopiesView: View {
             }
         }
         .navigationTitle("Offline copies")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .toolbar {
             Button("Clear", role: .destructive) { confirmClear = true }.disabled(conversations.isEmpty)

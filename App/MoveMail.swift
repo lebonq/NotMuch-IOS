@@ -260,6 +260,9 @@ struct MoveMailView: View {
                 else if let receipt { Section("Move sent") { Text("Waiting for the server. Reference \(receipt.id).") } }
                 else { selectionSections }
             }
+            .listSectionSpacing(.compact)
+            .environment(\.defaultMinListHeaderHeight, 0)
+            .nmScreenBackground()
             .navigationTitle("Move to folder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -291,7 +294,8 @@ struct MoveMailView: View {
 
     @ViewBuilder private var selectionSections: some View {
         Section {
-            Text(subject.isEmpty ? "(No subject)" : subject).font(.headline)
+            Text(subject.isEmpty ? "(No subject)" : subject).font(.system(size: 15, weight: .semibold))
+                .listRowBackground(Color.nmPanel)
             ForEach(copies) { copy in
                 Toggle(isOn: Binding(
                     get: { checked.contains(copy.id) },
@@ -300,33 +304,40 @@ struct MoveMailView: View {
                         preview = nil
                     }
                 )) {
-                    VStack(alignment: .leading) {
-                        Text(copy.label)
-                        Text(copy.size.formatted(.byteCount(style: .file))).font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(copy.label).font(.system(size: 13).monospaced())
+                        Text(copy.size.formatted(.byteCount(style: .file))).font(.system(size: 12)).foregroundStyle(Color.nmSecondary)
                     }
                 }
+                .listRowBackground(Color.nmPanel)
             }
         } header: {
-            Text("Copies to move")
+            SectionHeader("Copies to move").listRowInsets(EdgeInsets())
         } footer: {
             Text("Labels and other copies stay unchanged. Choose each copy explicitly.")
+                .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
         }
-        Section("Destination") {
+        Section {
             TextField("Filter folders", text: $folderFilter)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .font(.system(size: 14))
+                .listRowBackground(Color.nmPanel)
             ForEach(filteredFolders) { folder in
                 Button {
                     destination = folder
                     preview = nil
                 } label: {
                     HStack {
-                        Text(folder.label).foregroundStyle(.primary)
+                        Text(folder.label).font(.system(size: 13).monospaced()).foregroundStyle(.primary)
                         Spacer()
                         if destination == folder { Image(systemName: "checkmark").foregroundStyle(.tint) }
                     }
                 }
                 .accessibilityAddTraits(destination == folder ? .isSelected : [])
+                .listRowBackground(Color.nmPanel)
             }
+        } header: {
+            SectionHeader("Destination").listRowInsets(EdgeInsets())
         }
         if let preview {
             Section("Reviewed move") {
@@ -444,7 +455,13 @@ struct FileOperationReviewView: View {
     var body: some View {
         List {
             if let error { Text(error).foregroundStyle(.red) }
-            if receipts.isEmpty { Text("No moves to review.").foregroundStyle(.secondary) }
+            if receipts.isEmpty {
+                Text("No moves to review.")
+                    .font(.system(size: 13)).foregroundStyle(Color.nmSecondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 16)
+                    .listRowBackground(Color.clear)
+            }
             ForEach(receipts) { receipt in
                 Section("To \(receipt.destinationLabel)") {
                     Text("\(receipt.request.copies.count) copies · \(receipt.createdAt.formatted(date: .abbreviated, time: .shortened))")
@@ -460,7 +477,11 @@ struct FileOperationReviewView: View {
                 }
             }
         }
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListHeaderHeight, 0)
+        .nmScreenBackground()
         .navigationTitle("Moves to review")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await reload() }
     }
 

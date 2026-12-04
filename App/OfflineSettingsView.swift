@@ -87,6 +87,7 @@ struct OfflineSettingsView: View {
         }
         .nmScreenBackground()
         .navigationTitle("Offline mail")
+        .navigationBarTitleDisplayMode(.inline)
         .task {
             policy = OfflinePolicy.load(origin: server.origin)
             if case .custom(let a, let b) = policy.window { from = a; to = b }

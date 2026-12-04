@@ -88,6 +88,10 @@ struct MessageDetailsView: View {
                 mimeSection
                 if hasUnsubscribe { unsubscribeSection }
             }
+            .listStyle(.plain)
+            .listSectionSpacing(.compact)
+            .environment(\.defaultMinListHeaderHeight, 0)
+            .nmScreenBackground()
             .navigationTitle("Message details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -111,32 +115,44 @@ struct MessageDetailsView: View {
     }
 
     @ViewBuilder private var headersSection: some View {
-        Section("Headers") {
+        Section {
             if headersLoaded, headers.isEmpty, headersError == nil {
                 Text("No headers").foregroundStyle(.secondary)
             }
             if !headers.isEmpty {
-                Text(headers).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                Text(headers).font(.system(size: 12).monospaced()).textSelection(.enabled).listRowBackground(Color.nmPanel)
             }
             if let headersError { Text(headersError).foregroundStyle(.red) }
             if headersTruncated { Text("Headers are shown in part.").font(.footnote).foregroundStyle(.secondary) }
             if headersNext != nil {
                 Button("Load more headers") { Task { await loadHeaders(more: true) } }.disabled(busy)
             }
+        } header: {
+            SectionHeader("Headers").listRowInsets(EdgeInsets())
         }
     }
 
     @ViewBuilder private var mimeSection: some View {
-        Section("MIME parts") {
+        Section {
             if partsLoaded, parts.isEmpty, partsError == nil {
                 Text("No MIME parts").foregroundStyle(.secondary)
             }
             ForEach(parts) { part in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(part.index). \(part.mimeType)").font(.subheadline)
-                    Text(partDetail(part)).font(.caption).foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(part.index). \(part.mimeType)").font(.system(size: 13).monospaced())
+                        let detail = partDetail(part)
+                        if !detail.isEmpty {
+                            Text(detail).font(.system(size: 12)).foregroundStyle(Color.nmSecondary)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Text(part.size.formatted(.byteCount(style: .file)))
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(Color.nmMuted)
                 }
                 .padding(.leading, part.parent == nil ? 0 : 12)
+                .listRowBackground(Color.nmPanel)
                 .accessibilityElement(children: .combine)
             }
             if let partsError { Text(partsError).foregroundStyle(.red) }
@@ -144,6 +160,8 @@ struct MessageDetailsView: View {
             if partsNext != nil {
                 Button("Load more parts") { Task { await loadParts(more: true) } }.disabled(busy)
             }
+        } header: {
+            SectionHeader("MIME parts").listRowInsets(EdgeInsets())
         }
     }
 
@@ -157,14 +175,16 @@ struct MessageDetailsView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(option.label)
-                        Text(option.url).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(option.url).font(.system(size: 12).monospaced()).foregroundStyle(Color.nmSecondary).lineLimit(2)
                     }
                 }
+                .listRowBackground(Color.nmPanel)
             }
         } header: {
-            Text("Unsubscribe")
+            SectionHeader("Unsubscribe").listRowInsets(EdgeInsets())
         } footer: {
             Text("Nothing is opened until you confirm.")
+                .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
         }
     }
 

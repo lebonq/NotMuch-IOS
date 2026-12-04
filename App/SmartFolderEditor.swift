@@ -99,7 +99,7 @@ struct SmartFolderEditorView: View {
             if let problem = SmartFolderRules.problem(entries) {
                 Text(problem).font(.footnote).foregroundStyle(.orange)
             }
-            Section("Folders appear in this order") {
+            Section {
                 ForEach(folders) { folder in
                     Button { editing = folder } label: {
                         VStack(alignment: .leading, spacing: 2) {
@@ -108,15 +108,21 @@ struct SmartFolderEditorView: View {
                         }
                     }
                 }
+                .listRowBackground(Color.nmPanel)
                 .onDelete { folders.remove(atOffsets: $0) }
                 .onMove { folders.move(fromOffsets: $0, toOffset: $1) }
                 if version != nil && folders.isEmpty {
-                    Text("No smart folders yet.").foregroundStyle(.secondary)
+                    Text("No smart folders yet.").font(.system(size: 13)).foregroundStyle(Color.nmSecondary)
                 }
+            } header: {
+                SectionHeader("Folders appear in this order").listRowInsets(EdgeInsets())
             }
         }
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListHeaderHeight, 0)
         .nmScreenBackground()
         .navigationTitle("Smart folders")
+        .navigationBarTitleDisplayMode(.inline)
         .disabled(busy)
         .refreshable { await load() }
         .task { await load() }

@@ -639,7 +639,7 @@ struct OutboxView: View {
                             }
                         }
                     } header: {
-                        SectionHeader("Delivery to review")
+                        SectionHeader("Delivery to review").listRowInsets(EdgeInsets())
                     }
                 }
                 let decisions = items.filter { $0.state == "uncertain" }
@@ -651,7 +651,7 @@ struct OutboxView: View {
                             decisionCard(item)
                         }
                     } header: {
-                        SectionHeader("Needs your decision")
+                        SectionHeader("Needs your decision").listRowInsets(EdgeInsets())
                     }
                 }
                 if !queued.isEmpty {
@@ -660,7 +660,7 @@ struct OutboxView: View {
                             queuedRow(item)
                         }
                     } header: {
-                        SectionHeader("Queued")
+                        SectionHeader("Queued").listRowInsets(EdgeInsets())
                     }
                 }
                 if !others.isEmpty {
@@ -680,7 +680,7 @@ struct OutboxView: View {
                             }
                         }
                     } header: {
-                        SectionHeader("Deliveries")
+                        SectionHeader("Deliveries").listRowInsets(EdgeInsets())
                     }
                 }
                 Section {
@@ -691,10 +691,12 @@ struct OutboxView: View {
                         } label: { title(item) }
                     }
                 } header: {
-                    SectionHeader("Drafts")
+                    SectionHeader("Drafts").listRowInsets(EdgeInsets())
                 }
             }
             .listStyle(.plain)
+            .listSectionSpacing(.compact)
+            .environment(\.defaultMinListHeaderHeight, 0)
             .disabled(busy)
             .nmScreenBackground()
             .navigationTitle("Drafts and outbox")
@@ -759,7 +761,8 @@ struct OutboxView: View {
                 Text(failure).font(.system(size: 12)).foregroundStyle(Color.nmSecondary)
             }
             Button("Send again\u{2026}") { Task { await reviewRetry(item) } }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .tint(Color.nmWarn)
                 .disabled(receipt != nil)
         }
