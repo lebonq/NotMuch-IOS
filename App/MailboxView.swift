@@ -48,6 +48,17 @@ struct MailboxView: View {
     }
 
     private var canWrite: Bool { capabilities?.permissions.contains("mail_write") == true }
+    /// The closest loaded row in `step` direction that belongs to another conversation.
+    private func neighbour(of message: MailSummary, step: Int) -> MailSummary? {
+        guard let start = rows.firstIndex(where: { $0.id == message.id }) else { return nil }
+        var index = start + step
+        while rows.indices.contains(index) {
+            if rows[index].message.threadId != message.threadId { return rows[index].message }
+            index += step
+        }
+        return nil
+    }
+
     private var durable: Bool { capabilities?.features.contains("durable_operations") == true }
 
     var body: some View {
@@ -121,8 +132,16 @@ struct MailboxView: View {
                 onCompose: canCompose ? { mode, id in
                     composer = ComposeTarget(mode: mode, messageID: id, account: scope.account)
                 } : nil,
-                preferences: readerPreferences, canWrite: canWrite, durable: durable
+                preferences: readerPreferences, canWrite: canWrite, durable: durable,
+                canMove: capabilities?.features.contains("physical_operations") == true,
+                onPrevious: neighbour(of: message, step: -1) == nil ? nil : {
+                    openedMessage = neighbour(of: message, step: -1)
+                },
+                onNext: neighbour(of: message, step: 1) == nil ? nil : {
+                    openedMessage = neighbour(of: message, step: 1)
+                }
             )
+            .id(message.id)
         }
         .navigationDestination(isPresented: $showSettings) {
             MailSettings(

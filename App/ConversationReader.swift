@@ -11,6 +11,9 @@ struct ConversationReader: View {
     var preferences = ReaderPreferences()
     var canWrite = false
     var durable = false
+    var canMove = false
+    var onPrevious: (() -> Void)?
+    var onNext: (() -> Void)?
 
     @State private var conversation: MailConversation?
     @State private var cacheWarning: String?
@@ -54,7 +57,8 @@ struct ConversationReader: View {
                                     expanded: message.id == selected.id, onSessionExpired: onSessionExpired,
                                     onCompose: onCompose, offline: conversationIsOffline, preferences: preferences,
                                     onAction: canWrite ? { action in await mutate(["actions", action.rawValue], ids: [message.id]) } : nil,
-                                    onAutomaticRead: canWrite ? { await markOpenedRead(message.id) } : nil
+                                    onAutomaticRead: canWrite ? { await markOpenedRead(message.id) } : nil,
+                                    canMove: canWrite && canMove, onMoved: { await load() }
                                 )
                                 .id(message.id)
                         }
@@ -72,6 +76,10 @@ struct ConversationReader: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .toolbar {
+            Button("Previous conversation", systemImage: "chevron.up") { onPrevious?() }
+                .disabled(onPrevious == nil)
+            Button("Next conversation", systemImage: "chevron.down") { onNext?() }
+                .disabled(onNext == nil)
             if canWrite, !conversationIsOffline, let conversation {
                 let muted = conversation.messages.contains { $0.summary.tags.contains("muted") }
                 Button(muted ? "Unmute conversation" : "Mute conversation", systemImage: muted ? "bell" : "bell.slash") {
@@ -223,6 +231,8 @@ private struct ReaderCard: View {
     let preferences: ReaderPreferences
     let onAction: ((MailAction) async -> Void)?
     let onAutomaticRead: (() async -> Void)?
+    let canMove: Bool
+    let onMoved: () async -> Void
     let message: OpenedMail
     let tagColors: [String: String]
     @State private var expanded: Bool
@@ -233,13 +243,18 @@ private struct ReaderCard: View {
     @State private var preview: DownloadedAttachment?
     @State private var downloadError: String?
     @State private var downloading = false
+    @State private var showDetails = false
+    @State private var moving = false
 
     init(
         server: MailServer, message: OpenedMail, tagColors: [String: String],
         expanded: Bool, onSessionExpired: @escaping (MailError) -> Void,
         onCompose: ((String, String) -> Void)?, offline: Bool, preferences: ReaderPreferences,
-        onAction: ((MailAction) async -> Void)?, onAutomaticRead: (() async -> Void)?
+        onAction: ((MailAction) async -> Void)?, onAutomaticRead: (() async -> Void)?,
+        canMove: Bool = false, onMoved: @escaping () async -> Void = {}
     ) {
+        self.canMove = canMove
+        self.onMoved = onMoved
         self.server = server
         self.onSessionExpired = onSessionExpired
         self.onCompose = onCompose
@@ -299,11 +314,18 @@ private struct ReaderCard: View {
                         ForEach(MailAction.allCases, id: \.self) { action in
                             Button(action.title, systemImage: action.symbol) { Task { await onAction(action) } }
                         }
+                        Divider()
+                        Button("Message details…", systemImage: "info.circle") { showDetails = true }
+                        if canMove {
+                            Button("Move to folder…", systemImage: "folder") { moving = true }
+                        }
                     }
                     Button("View message source", systemImage: "doc.text.magnifyingglass") {
                         Task { await download(path: ["messages", message.id, "source"], name: "Message.eml") }
                     }
                     .disabled(downloading)
+                } else if !offline {
+                    Button("Message details…", systemImage: "info.circle") { showDetails = true }
                 }
                 if message.hasHtml, !offline {
                     Picker("Message format", selection: $preferText) {
@@ -355,6 +377,18 @@ private struct ReaderCard: View {
         }
         .sheet(isPresented: $formatted) {
             FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired)
+        }
+        .sheet(isPresented: $showDetails) {
+            MessageDetailsView(
+                server: server, messageID: message.id,
+                hasUnsubscribe: message.details.hasUnsubscribe == true, onSessionExpired: onSessionExpired
+            )
+        }
+        .sheet(isPresented: $moving) {
+            MoveMailView(
+                server: server, messageID: message.id, subject: message.summary.subject,
+                onSessionExpired: onSessionExpired, onFinished: { Task { await onMoved() } }
+            )
         }
         .sheet(item: $preview) { file in
             AttachmentPreview(file: file)

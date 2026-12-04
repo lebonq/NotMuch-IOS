@@ -80,9 +80,15 @@ struct MailServer: Codable {
         )
     }
 
+    /// Tag names are dictionary keys: read them without the snake-case key strategy,
+    /// which would rewrite a tag such as `to_do`.
     func tagColors() async throws -> [String: String] {
-        let preferences: TagPreferences = try await get(["preferences"])
-        return preferences.tagColors ?? preferences.customTags ?? [:]
+        let (data, _) = try await request(["preferences"])
+        guard let document = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw MailError("The server returned a response this app could not read. Check server compatibility.")
+        }
+        let colors = (document["tag_colors"] as? [String: String]) ?? (document["custom_tags"] as? [String: String])
+        return colors ?? [:]
     }
 
     func get<T: Decodable>(_ path: [String]) async throws -> T {
@@ -218,10 +224,6 @@ private extension UInt8 {
     var asciiUppercase: UInt8 { (97...122).contains(self) ? self - 32 : self }
 }
 
-private struct TagPreferences: Decodable {
-    let tagColors: [String: String]?
-    let customTags: [String: String]?
-}
 
 
 struct SearchScope: Equatable {
@@ -339,6 +341,7 @@ struct MailDetails: Decodable {
     let cc: [String]
     let bodyError: String?
     let attachments: [MailAttachment]
+    let hasUnsubscribe: Bool?
 }
 
 struct MailAttachment: Decodable, Identifiable {

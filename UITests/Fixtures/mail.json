@@ -419,6 +419,79 @@
   },
   "GET /events": {
    "sse": true
+  },
+  "POST /search/metadata": {
+   "json": {
+    "queries": [
+     {
+      "name": "Inbox",
+      "total": 3,
+      "unread": 2,
+      "error": null
+     },
+     {
+      "name": "Unread",
+      "total": 2,
+      "unread": 2,
+      "error": null
+     },
+     {
+      "name": "Sent",
+      "total": 1,
+      "unread": 0,
+      "error": null
+     },
+     {
+      "name": "All mail",
+      "total": 4,
+      "unread": 2,
+      "error": null
+     },
+     {
+      "name": "Projects",
+      "total": 2,
+      "unread": 1,
+      "error": null
+     },
+     {
+      "name": "Personal",
+      "total": 2,
+      "unread": 1,
+      "error": null
+     },
+     {
+      "name": "Work",
+      "total": 2,
+      "unread": 1,
+      "error": null
+     }
+    ],
+    "labels": [
+     {
+      "name": "project",
+      "total": 2,
+      "unread": 1,
+      "error": null
+     },
+     {
+      "name": "family",
+      "total": 1,
+      "unread": 1,
+      "error": null
+     },
+     {
+      "name": "work",
+      "total": 1,
+      "unread": 0,
+      "error": null
+     }
+    ]
+   }
+  },
+  "GET /health": {
+   "json": {
+    "status": "ok"
+   }
   }
  }
 }

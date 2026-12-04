@@ -13,10 +13,19 @@ final class ScreenshotTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    func testCaptureEveryScreenInLightAndDark() throws {
+    // One test per screen, so a failed navigation step never hides the other screens.
+    func testInbox() throws { try captureBothThemes(.inbox) }
+    func testMailboxes() throws { try captureBothThemes(.mailboxes) }
+    func testReader() throws { try captureBothThemes(.reader) }
+    func testLabels() throws { try captureBothThemes(.labels) }
+    func testCompose() throws { try captureBothThemes(.compose) }
+    func testOutbox() throws { try captureBothThemes(.outbox) }
+    func testSettings() throws { try captureBothThemes(.settings) }
+
+    private func captureBothThemes(_ screen: Screen) throws {
         let fixtures = try fixtureText()
         for theme in ["light", "dark"] {
-            for screen in Screen.allCases {
+            do {
                 try XCTContext.runActivity(named: "\(theme)-\(screen.rawValue)") { _ in
                     let app = XCUIApplication()
                     app.launchEnvironment["NOTMUCH_UI_FIXTURES"] = fixtures
@@ -39,12 +48,12 @@ final class ScreenshotTests: XCTestCase {
             app.buttons["Mailboxes"].tap()
             XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
         case .reader:
-            element("Studio North", in: app).tap()
+            row("Studio North", in: app).tap()
             XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
         case .labels:
             app.buttons["Mail options"].tap()
             app.buttons["Select messages"].tap()
-            element("Studio North", in: app).tap()
+            row("Studio North", in: app).tap()
             app.buttons["1 selected"].tap()
             app.buttons["Labels"].tap()
             XCTAssertTrue(app.navigationBars["Labels"].waitForExistence(timeout: 10))
@@ -66,6 +75,10 @@ final class ScreenshotTests: XCTestCase {
     /// SwiftUI merges a button's texts into one accessibility label, so match by containment.
     private func element(_ text: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func row(_ text: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
     }
 
     private func capture(_ name: String) {

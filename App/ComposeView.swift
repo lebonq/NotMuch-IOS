@@ -254,7 +254,7 @@ struct ComposeView: View {
     @MainActor private func loadContacts() async {
         contactError = nil
         do {
-            contacts = try await server.get(["contacts", "book"])
+            contacts = try await server.loadContactBook().book
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
             else if !Task.isCancelled { contactError = error.localizedDescription }

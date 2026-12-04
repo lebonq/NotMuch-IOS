@@ -108,8 +108,31 @@ struct MailSettings: View {
                     Button("Sync now") { Task { await startSync() } }.disabled(sync?.running == true)
                 }
             }
-            if capabilities?.features.contains("contact_book") == true {
-                NavigationLink("Contacts") { ContactsView(server: server, onSessionExpired: onSessionExpired) }
+            Section("Mail organisation") {
+                NavigationLink("Labels") {
+                    LabelManagementView(server: server, onChange: onChange, onSessionExpired: onSessionExpired)
+                }
+                NavigationLink("Smart folders") {
+                    SmartFolderEditorView(server: server, onChange: onChange, onSessionExpired: onSessionExpired)
+                }
+                if capabilities?.features.contains("physical_operations") == true {
+                    NavigationLink("Moves to review") {
+                        FileOperationReviewView(server: server, onSessionExpired: onSessionExpired)
+                    }
+                }
+            }
+            Section("Contacts and accounts") {
+                if capabilities?.features.contains("contact_book") == true {
+                    NavigationLink("Contacts") {
+                        ContactsEditor(server: server, canEdit: isAdmin, onSessionExpired: onSessionExpired)
+                    }
+                }
+                NavigationLink("Accounts and sending identities") {
+                    AccountsManager(
+                        server: server, capabilities: capabilities,
+                        onChange: onChange, onSessionExpired: onSessionExpired
+                    )
+                }
             }
         }
         .navigationTitle("Settings")
@@ -191,64 +214,15 @@ struct MailSettings: View {
     }
 }
 
-struct ContactBook: Decodable {
-    struct Entry: Decodable, Hashable {
-        let name: String
-        let email: String
-        let additionalEmails: [String]?
+struct ContactBook: Codable, Equatable {
+    struct Entry: Hashable {
+        var name: String
+        var email: String
+        var additionalEmails: [String]?
+        var phones: [String] = []
+        var organization: [String] = []
     }
 
-    let entries: [Entry]
-    let groups: [String: [String]]
-}
-
-private struct ContactsView: View {
-    let server: MailServer
-    let onSessionExpired: (MailError) -> Void
-    @State private var book: ContactBook?
-    @State private var error: String?
-    @State private var filter = ""
-
-    var body: some View {
-        List {
-            if let error { Text(error).foregroundStyle(.red) }
-            if let book {
-                Section("People") {
-                    ForEach(book.entries.filter {
-                        filter.isEmpty || ("\($0.name) \($0.email)").localizedCaseInsensitiveContains(filter)
-                    }, id: \.self) { contact in
-                        VStack(alignment: .leading) {
-                            Text(contact.name.isEmpty ? contact.email : contact.name)
-                            if !contact.name.isEmpty { Text(contact.email).foregroundStyle(.secondary) }
-                            ForEach(contact.additionalEmails ?? [], id: \.self) {
-                                Text($0).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                Section("Groups") {
-                    ForEach(book.groups.keys.sorted().filter {
-                        filter.isEmpty || $0.localizedCaseInsensitiveContains(filter)
-                    }, id: \.self) { name in
-                        DisclosureGroup(name) {
-                            ForEach(book.groups[name] ?? [], id: \.self) { Text($0) }
-                        }
-                    }
-                }
-            } else if error == nil { ProgressView() }
-        }
-        .navigationTitle("Contacts")
-        .searchable(text: $filter)
-        .refreshable { await load() }
-        .task { await load() }
-    }
-
-    @MainActor private func load() async {
-        error = nil
-        do { book = try await server.get(["contacts", "book"]) }
-        catch {
-            if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
-            else { self.error = error.localizedDescription }
-        }
-    }
+    var entries: [Entry]
+    var groups: [String: [String]]
 }
