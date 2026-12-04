@@ -101,13 +101,19 @@ private struct InboxView: View {
                 }
                 ForEach(page.messages) { message in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(message.senderName.isEmpty ? message.sender : message.senderName)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Text(message.subject.isEmpty ? "(No subject)" : message.subject)
-                            .fontWeight(message.tags.contains("unread") ? .semibold : .regular)
-                        if let date = message.date {
-                            Text(date).font(.caption).foregroundStyle(.secondary)
+                        NavigationLink {
+                            ConversationReader(server: server, selected: message, tagColors: tagColors)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(message.senderName.isEmpty ? message.sender : message.senderName)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                Text(message.subject.isEmpty ? "(No subject)" : message.subject)
+                                    .fontWeight(message.tags.contains("unread") ? .semibold : .regular)
+                                if let date = message.date {
+                                    Text(date).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
                         }
                         if !message.tags.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {

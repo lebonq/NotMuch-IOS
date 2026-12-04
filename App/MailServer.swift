@@ -81,6 +81,34 @@ struct MailServer: Codable {
         }
     }
 
+    func conversation(id: String) async throws -> MailConversation {
+        let pathCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard !id.isEmpty, id != ".", id != "..",
+              let encoded = id.addingPercentEncoding(withAllowedCharacters: pathCharacters) else {
+            throw MailError("This conversation has an invalid ID.")
+        }
+        var components = URLComponents()
+        components.percentEncodedPath = "/api/v1/threads/" + encoded
+        guard let url = components.url(relativeTo: origin) else {
+            throw MailError("The conversation URL could not be created.")
+        }
+        var request = URLRequest(url: url)
+        request.setValue("\(Self.cookieName)=\(token)", forHTTPHeaderField: "Cookie")
+        let (data, response) = try await Self.send(request)
+        if response.statusCode == 401 {
+            throw MailError("Your session expired. Go back and refresh to pair again.", expired: true)
+        }
+        if response.statusCode == 404 { throw MailError("This conversation is no longer available.") }
+        guard response.statusCode == 200 else { throw Self.responseError(response.statusCode) }
+        do {
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(MailConversation.self, from: data)
+        } catch {
+            throw MailError("The server returned a conversation this app could not read.")
+        }
+    }
+
     func tagColors() async throws -> [String: String] {
         var request = URLRequest(url: origin.appending(path: "api/v1/preferences"))
         request.setValue("\(Self.cookieName)=\(token)", forHTTPHeaderField: "Cookie")
@@ -143,11 +171,57 @@ struct MailPage: Decodable {
 
 struct MailSummary: Decodable, Identifiable {
     let id: String
+    let threadId: String
     let subject: String
     let sender: String
     let senderName: String
     let date: String?
     let tags: [String]
+}
+
+struct MailConversation: Decodable {
+    let subject: String
+    let skipped: Int
+    let messages: [OpenedMail]
+}
+
+struct OpenedMail: Decodable, Identifiable {
+    let summary: MailSummary
+    let body: String
+    let foldedBody: String
+    let hiddenLines: Int
+    let details: MailDetails
+
+    var id: String { summary.id }
+
+    private enum CodingKeys: String, CodingKey {
+        case body, foldedBody, hiddenLines, details
+    }
+
+    init(from decoder: Decoder) throws {
+        summary = try MailSummary(from: decoder)
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        body = try fields.decode(String.self, forKey: .body)
+        foldedBody = try fields.decode(String.self, forKey: .foldedBody)
+        hiddenLines = try fields.decode(Int.self, forKey: .hiddenLines)
+        details = try fields.decode(MailDetails.self, forKey: .details)
+    }
+}
+
+struct MailDetails: Decodable {
+    let to: [String]
+    let cc: [String]
+    let bodyError: String?
+    let attachments: [MailAttachment]
+}
+
+struct MailAttachment: Decodable, Identifiable {
+    let index: Int
+    let name: String
+    let mimeType: String
+    let size: Int
+
+    var id: Int { index }
 }
 
 struct MailError: LocalizedError {

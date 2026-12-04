@@ -10,6 +10,10 @@ The app shows the 20 most recent messages with colored tag badges. Pull down to
 refresh. The server session is saved in this device’s Keychain. Use
 **Disconnect** to remove the saved login from the app.
 
+Tap a message’s sender or subject to open its conversation. The selected
+message opens in a card with recipients, labels, attachment details, and
+selectable plain text. Expand other messages or reveal quoted text as needed.
+
 In the public GitHub repository, open **Actions → Build iPhone IPA → Run
 workflow**. On a successful run, download the artifact and extract the IPA.
 The IPA is unsigned. Sign and install it on your iPhone using your Apple
