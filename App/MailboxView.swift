@@ -7,7 +7,8 @@ struct MailboxView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var scope = SearchScope()
-    @State private var searchText = ""
+    /// The query being edited; it shows the active query, as the PWA search box does.
+    @State private var searchText = "tag:inbox"
     @State private var capabilities: MailCapabilities?
     @State private var accounts: [AccountSummary] = []
     @State private var mailboxes: [Mailbox] = []
@@ -63,6 +64,7 @@ struct MailboxView: View {
 
     var body: some View {
         List {
+            searchField
             if let error {
                 Text(error).foregroundStyle(.red)
                 Button("Retry") { Task { await load(reset: true) } }
@@ -152,8 +154,7 @@ struct MailboxView: View {
         .navigationDestination(isPresented: $showOfflineCopies) {
             OfflineCopiesView(server: server, tagColors: tagColors)
         }
-        .searchable(text: $searchText, prompt: "Search with notmuch syntax")
-        .onSubmit(of: .search) { scope.query = searchText.isEmpty ? "tag:inbox" : searchText }
+
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { scopeMenu }
             ToolbarItem(placement: .topBarTrailing) {
@@ -218,6 +219,31 @@ struct MailboxView: View {
                 Task { await load(reset: true, preservePages: true) }
             }
         }
+    }
+
+    /// First row of the list: visible at the top of the mailbox, scrolled away with the mail,
+    /// like the PWA's search box. iOS's `.searchable` is either hidden at first or always pinned.
+    private var searchField: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search with notmuch syntax", text: $searchText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit {
+                    let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    scope.query = query.isEmpty ? "tag:inbox" : query
+                    searchText = scope.query
+                }
+                .accessibilityLabel("Search mail with notmuch query syntax")
+            if searchText != scope.query {
+                Button("Reset search", systemImage: "xmark.circle.fill") { searchText = scope.query }
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(.borderless)
+            }
+        }
+        .listRowSeparator(.hidden)
     }
 
     private var title: String {
@@ -348,7 +374,7 @@ struct MailboxView: View {
     }
 
     private func choose(_ box: Mailbox) {
-        searchText = ""
+        searchText = box.query
         scope.query = box.query
     }
 
