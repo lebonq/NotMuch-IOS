@@ -101,7 +101,7 @@ final class LabelManagementTests: XCTestCase {
     }
 
     func testPreferencesParseKeepsTagNames() throws {
-        let data = Data(#"{"tag_colors":{"foo_bar":"#112233"},"hidden_tags":null}"#.utf8)
+        let data = Data(##"{"tag_colors":{"foo_bar":"#112233"},"hidden_tags":null}"##.utf8)
         let parsed = try XCTUnwrap(LabelContract.Preferences.parse(data, version: "e1"))
         XCTAssertEqual(parsed.colors, ["foo_bar": "#112233"])
         XCTAssertEqual(parsed.hidden, [])
