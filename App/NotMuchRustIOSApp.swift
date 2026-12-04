@@ -24,12 +24,12 @@ private struct InboxView: View {
     @State private var scanning = false
 
     var body: some View {
-        NavigationStack {
+        Group {
             if let server {
                 MailboxView(server: server, onDisconnect: disconnect, onSessionExpired: expireSession)
                     .id(server.token)
             } else {
-                connectionForm
+                NavigationStack { connectionForm }
             }
         }
         .task {

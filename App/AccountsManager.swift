@@ -176,6 +176,15 @@ struct AccountsManager: View {
                         AccountRow(account: account, entry: statistics?.accounts[account.name])
                     }
                 }
+                if isAdmin {
+                    Button { creating = true } label: {
+                        Label("New account", systemImage: "plus")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(listVersion == nil)
+                    .listRowSeparator(.hidden)
+                }
             } footer: {
                 Text("Accounts are identities and filters over one shared mailbox database. Removing one never deletes mail.")
             }
@@ -242,19 +251,46 @@ private struct AccountRow: View {
     let account: ManagedAccount
     let entry: AccountStatisticsReport.Entry?
 
+    private func badge(_ text: String, _ symbol: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.secondary.opacity(0.15), in: Capsule())
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(account.name).font(.headline)
-            if let email = account.email, !email.isEmpty {
-                Text(email).font(.subheadline).foregroundStyle(.secondary)
-            }
-            Text(account.filterDescription.isEmpty ? "No filter" : account.filterDescription)
-                .font(.caption).foregroundStyle(.secondary)
-            if let counts = entry?.counts {
-                Text("\(counts.total) messages, \(counts.unread) unread")
+        HStack(spacing: 12) {
+            InitialsAvatar(name: account.displayName ?? account.name, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(account.name).font(.headline).foregroundStyle(.primary)
+                if let email = account.email, !email.isEmpty {
+                    Text(email).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text(account.filterDescription.isEmpty ? "No filter" : account.filterDescription)
                     .font(.caption).foregroundStyle(.secondary)
-            } else if let failure = entry?.error {
-                Text(failure).font(.caption).foregroundStyle(.orange)
+                if let counts = entry?.counts {
+                    Text("\(counts.total) messages, \(counts.unread) unread")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if let failure = entry?.error {
+                    Text(failure).font(.caption).foregroundStyle(.orange)
+                }
+                HStack(spacing: 4) {
+                    if account.sendingProfile != nil {
+                        badge(account.sendingAvailable ? "Sending" : "Sending unavailable", "paperplane")
+                    }
+                    if account.syncProfile != nil {
+                        badge(account.syncAvailable ? "Sync" : "Sync unavailable", "arrow.triangle.2.circlepath")
+                    }
+                    if account.offline { badge("Offline", "icloud.slash") }
+                }
+            }
+            Spacer(minLength: 0)
+            if let unread = entry?.counts?.unread, unread > 0 {
+                Text("\(unread)")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
             }
         }
     }

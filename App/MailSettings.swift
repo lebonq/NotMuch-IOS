@@ -57,12 +57,14 @@ struct MailSettings: View {
     var body: some View {
         Form {
             if let error { Text(error).foregroundStyle(.red) }
+            Section { serverCard }
             Section("Appearance") {
                 Picker("Theme", selection: $theme) {
                     Text("System").tag("system")
                     Text("Light").tag("light")
                     Text("Dark").tag("dark")
                 }
+                .pickerStyle(.segmented)
             }
             if let reader = Binding($reader) {
                 Section("Reading defaults") {
@@ -109,30 +111,30 @@ struct MailSettings: View {
                 }
             }
             Section("Mail organisation") {
-                NavigationLink("Labels") {
+                NavigationLink {
                     LabelManagementView(server: server, onChange: onChange, onSessionExpired: onSessionExpired)
-                }
-                NavigationLink("Smart folders") {
+                } label: { settingsRow("Labels", "Colours and names for tags", "tag") }
+                NavigationLink {
                     SmartFolderEditorView(server: server, onChange: onChange, onSessionExpired: onSessionExpired)
-                }
+                } label: { settingsRow("Smart folders", "Saved searches in the sidebar", "bookmark") }
                 if capabilities?.features.contains("physical_operations") == true {
-                    NavigationLink("Moves to review") {
+                    NavigationLink {
                         FileOperationReviewView(server: server, onSessionExpired: onSessionExpired)
-                    }
+                    } label: { settingsRow("Moves to review", "Pending file moves", "arrow.right.doc.on.clipboard") }
                 }
             }
             Section("Contacts and accounts") {
                 if capabilities?.features.contains("contact_book") == true {
-                    NavigationLink("Contacts") {
+                    NavigationLink {
                         ContactsEditor(server: server, canEdit: isAdmin, onSessionExpired: onSessionExpired)
-                    }
+                    } label: { settingsRow("Contacts", "People and groups", "person.2") }
                 }
-                NavigationLink("Accounts and sending identities") {
+                NavigationLink {
                     AccountsManager(
                         server: server, capabilities: capabilities,
                         onChange: onChange, onSessionExpired: onSessionExpired
                     )
-                }
+                } label: { settingsRow("Accounts and sending identities", "Filters, sending and sync", "person.crop.circle") }
             }
         }
         .navigationTitle("Settings")
@@ -155,6 +157,45 @@ struct MailSettings: View {
     }
 
     private var isAdmin: Bool { capabilities?.permissions.contains("admin") == true }
+
+    private var hostName: String { server.origin.host ?? server.origin.absoluteString }
+
+    private var syncSummary: String? {
+        guard let sync else { return nil }
+        if sync.running { return "Synchronizing" }
+        if sync.error != nil { return "Sync error" }
+        return sync.enabled ? "Sync idle" : "Sync off"
+    }
+
+    private var serverCard: some View {
+        HStack(spacing: 12) {
+            InitialsAvatar(name: hostName, size: 48)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(hostName).font(.headline)
+                Text(isAdmin ? "Administrator" : "Signed in").font(.subheadline).foregroundStyle(.secondary)
+                if let syncSummary {
+                    Text(syncSummary).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func settingsRow(_ title: String, _ subtitle: String, _ symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(.primary)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityHint(subtitle)
+    }
 
     @MainActor private func load() async {
         await perform {

@@ -59,6 +59,7 @@ struct ComposeView: View {
                     Button("Open draft") { Task { await prepare() } }
                 }
             }
+            .listStyle(.plain)
             .navigationTitle("Compose")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -66,7 +67,9 @@ struct ComposeView: View {
                     Button("Close") { Task { await saveAndClose() } }.disabled(busy)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Review & Send") { Task { await review() } }
+                    Button("Send") { Task { await review() } }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityLabel("Review & Send")
                         .disabled(busy || conflict != nil || draft?.editable != true)
                 }
             }
@@ -121,13 +124,14 @@ struct ComposeView: View {
 
     @ViewBuilder private func editor(_ draft: Draft) -> some View {
         Group {
-            Section {
+            Group {
                 Picker("From account", selection: field(\.account, fallback: nil)) {
                     Text("Choose an account").tag(nil as String?)
                     ForEach(accounts) { account in
                         Text(account.name).tag(Optional(account.name))
                     }
                 }
+                .pickerStyle(.menu)
                 recipient(.to)
                 recipient(.cc)
                 recipient(.bcc)
@@ -135,15 +139,17 @@ struct ComposeView: View {
                     Text(contactError).font(.footnote).foregroundStyle(.secondary)
                 }
                 TextField("Subject", text: field(\.subject, fallback: ""))
+                    .font(.headline)
             }
-            Section("Message") {
+            Section {
                 Picker("Format", selection: field(\.bodyFormat, fallback: "plain")) {
                     Text("Plain text").tag("plain")
                     Text("Markdown").tag("markdown")
                 }
+                .pickerStyle(.menu)
                 TextEditor(text: field(\.body, fallback: ""))
                     .accessibilityLabel("Message body")
-                    .frame(minHeight: 160)
+                    .frame(minHeight: 280)
                 if let content { insertMenu(content, account: draft.fields.account) }
             }
             Section("Attachments") {
@@ -205,9 +211,15 @@ struct ComposeView: View {
 
     @ViewBuilder private func recipient(_ recipient: Recipient) -> some View {
         let binding = field(recipient.path, fallback: "")
-        TextField(recipient.rawValue, text: binding)
-            .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-            .focused($activeRecipient, equals: recipient)
+        HStack(spacing: 8) {
+            Text(recipient.rawValue)
+                .foregroundStyle(.secondary)
+                .frame(width: 36, alignment: .leading)
+                .accessibilityHidden(true)
+            TextField(recipient.rawValue, text: binding, prompt: Text(""))
+                .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($activeRecipient, equals: recipient)
+        }
         if activeRecipient == recipient, let contacts {
             let input = RecipientInput(binding.wrappedValue)
             ForEach(input.matches(contacts), id: \.address) { match in
@@ -417,6 +429,17 @@ struct OutboxView: View {
                         }
                     }
                 }
+                let decisions = items.filter { $0.state == "uncertain" }
+                let others = items.filter { $0.state != "uncertain" }
+                if !decisions.isEmpty {
+                    Section {
+                        ForEach(decisions) { item in
+                            decisionCard(item)
+                        }
+                    } header: {
+                        Text("Needs your decision")
+                    }
+                }
                 Section("Drafts") {
                     ForEach(drafts) { item in
                         Button {
@@ -426,12 +449,12 @@ struct OutboxView: View {
                     }
                 }
                 Section("Deliveries") {
-                    ForEach(items) { item in
+                    ForEach(others) { item in
                         VStack(alignment: .leading) {
                             title(item)
                             Text(item.state.capitalized).foregroundStyle(.secondary)
-                            if let failure = item.error { Text(failure).foregroundStyle(.red) }
-                            if ["uncertain", "failed"].contains(item.state) {
+                            if let failure = item.error { Text(failure).foregroundStyle(.secondary) }
+                            if item.state == "failed" {
                                 Button("Review retry") { Task { await reviewRetry(item) } }
                                     .disabled(receipt != nil)
                             }
@@ -452,7 +475,6 @@ struct OutboxView: View {
             }
             .disabled(busy)
             .navigationTitle("Outbox")
-            .toolbar { Button("Done") { dismiss() } }
             .refreshable { await perform { try await load() } }
             .task { await perform { try await load() } }
             .alert(retryTitle, isPresented: $confirmRetry, presenting: retryItem) { item in
@@ -471,6 +493,27 @@ struct OutboxView: View {
                 Text("If the server has not started sending, the message returns to your drafts.")
             }
         }
+    }
+
+    private func decisionCard(_ item: OutboxItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            title(item)
+            Label("Uncertain", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption.bold())
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.orange.opacity(0.15), in: Capsule())
+            Text("The server could not confirm whether this message was delivered. Check your Sent folder before sending it again.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if let failure = item.error { Text(failure).font(.footnote).foregroundStyle(.secondary) }
+            Button("Review retry") { Task { await reviewRetry(item) } }
+                .buttonStyle(.borderedProminent)
+                .disabled(receipt != nil)
+        }
+        .padding(.vertical, 6)
+        .listRowBackground(Color.orange.opacity(0.08))
     }
 
     private func title(_ item: OutboxItem) -> some View {

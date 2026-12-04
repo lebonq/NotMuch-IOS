@@ -64,7 +64,7 @@ final class ScreenshotTests: XCTestCase {
             // In selection mode the row label starts with the selection icon, so match by containment.
             let rowButton = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio North")).firstMatch
             XCTAssertTrue(rowButton.waitForExistence(timeout: 5), "Row not found")
-            // Tap the selection circle at the leading edge; the badge scroller swallows centre taps.
+            // Tap the selection circle at the leading edge; the row's centre would also work, but the circle is unambiguous.
             rowButton.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
             let selected = app.buttons["1 selected"]
             XCTAssertTrue(selected.waitForExistence(timeout: 5), "Row was not selected")
@@ -75,12 +75,11 @@ final class ScreenshotTests: XCTestCase {
             app.buttons["Compose"].tap()
             XCTAssertTrue(app.textViews["Message body"].waitForExistence(timeout: 10))
         case .outbox:
-            app.buttons["Outbox"].tap()
+            app.tabBars.buttons["Outbox"].tap()
             XCTAssertTrue(element("Minutes from Monday", in: app).waitForExistence(timeout: 10))
         case .settings:
-            app.buttons["Mail options"].tap()
-            app.buttons["Settings"].tap()
-            XCTAssertTrue(app.navigationBars.element.waitForExistence(timeout: 10))
+            app.tabBars.buttons["Settings"].tap()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         case .details:
             try openMessageAction("Message details…", in: app)
             XCTAssertTrue(element("List-Unsubscribe", in: app).waitForExistence(timeout: 10))
@@ -130,11 +129,10 @@ final class ScreenshotTests: XCTestCase {
         item.tap()
     }
 
-    /// Mailbox options → Settings → a navigation link in the settings list.
+    /// Settings tab → a navigation link in the settings list.
     private func openSettingsLink(_ title: String, in app: XCUIApplication) throws {
-        app.buttons["Mail options"].tap()
-        app.buttons["Settings"].tap()
-        XCTAssertTrue(app.navigationBars.element.waitForExistence(timeout: 10))
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         let link = app.buttons[title].firstMatch
         for _ in 0..<5 where !link.isHittable { app.swipeUp() }
         XCTAssertTrue(link.waitForExistence(timeout: 5), "\(title) is missing from Settings")

@@ -1,5 +1,9 @@
 import SwiftUI
 
+private enum MailTab: Hashable {
+    case mail, outbox, settings
+}
+
 struct MailboxView: View {
     let server: MailServer
     let onDisconnect: () async throws -> Void
@@ -37,10 +41,8 @@ struct MailboxView: View {
     @State private var labels: [String]?
     @State private var showLabels = false
     @State private var composer: ComposeTarget?
-    @State private var showOutbox = false
-    @State private var pendingComposer: ComposeTarget?
     @State private var showOfflineCopies = false
-    @State private var showSettings = false
+    @State private var tab = MailTab.mail
     @State private var openedMessage: MailSummary?
 
     private var canCompose: Bool {
@@ -63,134 +65,26 @@ struct MailboxView: View {
     private var durable: Bool { capabilities?.features.contains("durable_operations") == true }
 
     var body: some View {
-        List {
-            searchField
-            if let error {
-                Text(error).foregroundStyle(.red)
-                Button("Retry") { Task { await load(reset: true) } }
+        TabView(selection: $tab) {
+            NavigationStack { mailTab }
+                .tabItem { Label("Mail", systemImage: "envelope") }
+                .tag(MailTab.mail)
+            if canCompose {
+                OutboxView(server: server, onEdit: { composer = $0 }, onSessionExpired: onSessionExpired)
+                    .tabItem { Label("Outbox", systemImage: "tray.and.arrow.up") }
+                    .tag(MailTab.outbox)
             }
-            if let mutationError { Text(mutationError).foregroundStyle(.red) }
-            if let undoToken {
-                Button("Undo last change") { Task { await undo(undoToken) } }
-                    .disabled(mutating)
+            NavigationStack {
+                MailSettings(
+                    server: server, capabilities: capabilities, accounts: accounts,
+                    onChange: loadCatalog, onSessionExpired: onSessionExpired
+                )
             }
-            if let catalogError {
-                Text(catalogError).foregroundStyle(.red)
-                Button("Reload mailboxes") { Task { await loadCatalog() } }
-            }
-            if let liveWarning {
-                Text(liveWarning).font(.footnote).foregroundStyle(.secondary)
-            }
-            if skipped > 0 {
-                Text("Unreadable messages: \(skipped)").foregroundStyle(.secondary)
-            }
-            ForEach(rows) { row in
-                if selecting {
-                    Button {
-                        if !selection.insert(row.id).inserted { selection.remove(row.id) }
-                    } label: {
-                        HStack {
-                            Image(systemName: selection.contains(row.id) ? "checkmark.circle.fill" : "circle")
-                            rowLabel(row)
-                        }
-                    }
-                    .disabled(mutating)
-                    .accessibilityAddTraits(selection.contains(row.id) ? .isSelected : [])
-                } else {
-                    Button {
-                        openedMessage = row.message
-                    } label: {
-                        HStack {
-                            rowLabel(row)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .swipeActions(allowsFullSwipe: false) {
-                        if canWrite, !scope.threaded {
-                            Button("Archive", systemImage: "archivebox") {
-                                Task { await apply(.archive, ids: [row.id]) }
-                            }
-                            .tint(.indigo)
-                        }
-                    }
-                    .id(row.id)
-                }
-            }
-            if loading {
-                ProgressView("Loading mail")
-            } else if hasMore {
-                Button("Load more") { Task { await load(reset: false) } }
-            } else if rows.isEmpty && error == nil && loadedPage >= 0 && skipped == 0 {
-                ContentUnavailableView("No messages", systemImage: "tray")
-            }
-        }
-        .navigationTitle(title)
-        .navigationDestination(item: $openedMessage) { message in
-            ConversationReader(
-                server: server, selected: message, tagColors: tagColors,
-                onSessionExpired: onSessionExpired,
-                onCompose: canCompose ? { mode, id in
-                    composer = ComposeTarget(mode: mode, messageID: id, account: scope.account)
-                } : nil,
-                preferences: readerPreferences, canWrite: canWrite, durable: durable,
-                canMove: capabilities?.features.contains("physical_operations") == true,
-                onPrevious: neighbour(of: message, step: -1) == nil ? nil : {
-                    openedMessage = neighbour(of: message, step: -1)
-                },
-                onNext: neighbour(of: message, step: 1) == nil ? nil : {
-                    openedMessage = neighbour(of: message, step: 1)
-                }
-            )
-            .id(message.id)
-        }
-        .navigationDestination(isPresented: $showSettings) {
-            MailSettings(
-                server: server, capabilities: capabilities, accounts: accounts,
-                onChange: loadCatalog, onSessionExpired: onSessionExpired
-            )
-        }
-        .navigationDestination(isPresented: $showOfflineCopies) {
-            OfflineCopiesView(server: server, tagColors: tagColors)
-        }
-
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) { scopeMenu }
-            ToolbarItem(placement: .topBarTrailing) {
-                if selecting { selectionMenu } else { optionsMenu }
-            }
-            if canCompose, !selecting {
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Outbox", systemImage: "tray.and.arrow.up") { showOutbox = true }
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Compose", systemImage: "square.and.pencil") {
-                        composer = ComposeTarget(mode: "new", account: scope.account)
-                    }
-                }
-            }
+            .tabItem { Label("Settings", systemImage: "gearshape") }
+            .tag(MailTab.settings)
         }
         .sheet(item: $composer) { target in
             ComposeView(server: server, target: target, accounts: accounts, onSessionExpired: onSessionExpired)
-        }
-        .sheet(isPresented: $showOutbox, onDismiss: {
-            composer = pendingComposer
-            pendingComposer = nil
-        }) {
-            OutboxView(server: server, onEdit: { pendingComposer = $0 }, onSessionExpired: onSessionExpired)
-        }
-        .sheet(isPresented: $showLabels) {
-            if let labels {
-                LabelChangesView(labels: labels) { add, remove in
-                    let ids = selectedIDs
-                    Task { await mutate(path: ["tags"], ids: ids, add: add, remove: remove) }
-                }
-            }
-        }
-        .refreshable {
-            await loadCatalog()
-            await load(reset: true, preservePages: true)
         }
         .task { await loadCatalog() }
         .task(id: scope) {
@@ -218,6 +112,144 @@ struct MailboxView: View {
                 self.pendingRevision = nil
                 Task { await load(reset: true, preservePages: true) }
             }
+        }
+    }
+
+    private var subtitle: String {
+        let place = scope.account ?? "All accounts"
+        let count = rows.count
+        return "\(place) · \(count) \(count == 1 ? "message" : "messages")"
+    }
+
+    private var composeButton: some View {
+        Button {
+            composer = ComposeTarget(mode: "new", account: scope.account)
+        } label: {
+            Image(systemName: "pencil")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 56, height: 56)
+                .background(Color.accentColor, in: Circle())
+                .shadow(radius: 4, y: 2)
+        }
+        .accessibilityLabel("Compose")
+        .padding(.trailing, 20)
+        .padding(.bottom, 16)
+    }
+
+    private var mailTab: some View {
+        List {
+            searchField
+            if let error {
+                Text(error).foregroundStyle(.red)
+                Button("Retry") { Task { await load(reset: true) } }
+            }
+            if let mutationError { Text(mutationError).foregroundStyle(.red) }
+            if let undoToken {
+                Button("Undo last change") { Task { await undo(undoToken) } }
+                    .disabled(mutating)
+            }
+            if let catalogError {
+                Text(catalogError).foregroundStyle(.red)
+                Button("Reload mailboxes") { Task { await loadCatalog() } }
+            }
+            if let liveWarning {
+                Text(liveWarning).font(.footnote).foregroundStyle(.secondary)
+            }
+            if skipped > 0 {
+                Text("Unreadable messages: \(skipped)").foregroundStyle(.secondary)
+            }
+            ForEach(rows) { row in
+                if selecting {
+                    Button {
+                        if !selection.insert(row.id).inserted { selection.remove(row.id) }
+                    } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: selection.contains(row.id) ? "checkmark.circle.fill" : "circle")
+                                .font(.title2)
+                                .foregroundStyle(selection.contains(row.id) ? Color.accentColor : Color.secondary)
+                                .frame(width: 36, height: 36)
+                            rowLabel(row, showAvatar: false)
+                        }
+                    }
+                    .disabled(mutating)
+                    .accessibilityAddTraits(selection.contains(row.id) ? .isSelected : [])
+                } else {
+                    Button {
+                        openedMessage = row.message
+                    } label: {
+                        rowLabel(row, showAvatar: true)
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(allowsFullSwipe: false) {
+                        if canWrite, !scope.threaded {
+                            Button("Archive", systemImage: "archivebox") {
+                                Task { await apply(.archive, ids: [row.id]) }
+                            }
+                        }
+                    }
+                    .id(row.id)
+                }
+            }
+            if loading {
+                ProgressView("Loading mail")
+            } else if hasMore {
+                Button("Load more") { Task { await load(reset: false) } }
+            } else if rows.isEmpty && error == nil && loadedPage >= 0 && skipped == 0 {
+                ContentUnavailableView("No messages", systemImage: "tray")
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $openedMessage) { message in
+            ConversationReader(
+                server: server, selected: message, tagColors: tagColors,
+                onSessionExpired: onSessionExpired,
+                onCompose: canCompose ? { mode, id in
+                    composer = ComposeTarget(mode: mode, messageID: id, account: scope.account)
+                } : nil,
+                preferences: readerPreferences, canWrite: canWrite, durable: durable,
+                canMove: capabilities?.features.contains("physical_operations") == true,
+                onPrevious: neighbour(of: message, step: -1) == nil ? nil : {
+                    openedMessage = neighbour(of: message, step: -1)
+                },
+                onNext: neighbour(of: message, step: 1) == nil ? nil : {
+                    openedMessage = neighbour(of: message, step: 1)
+                }
+            )
+            .id(message.id)
+        }
+        .navigationDestination(isPresented: $showOfflineCopies) {
+            OfflineCopiesView(server: server, tagColors: tagColors)
+        }
+
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { scopeMenu }
+            ToolbarItem(placement: .topBarTrailing) {
+                if selecting { selectionMenu } else { optionsMenu }
+            }
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text(title).font(.headline)
+                    Text(subtitle).font(.caption2).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if canCompose, !selecting { composeButton }
+        }
+        .sheet(isPresented: $showLabels) {
+            if let labels {
+                LabelChangesView(labels: labels) { add, remove in
+                    let ids = selectedIDs
+                    Task { await mutate(path: ["tags"], ids: ids, add: add, remove: remove) }
+                }
+            }
+        }
+        .refreshable {
+            await loadCatalog()
+            await load(reset: true, preservePages: true)
         }
     }
 
@@ -285,7 +317,7 @@ struct MailboxView: View {
                     Text(order.rawValue.capitalized).tag(order)
                 }
             }
-            Button("Settings", systemImage: "gearshape") { showSettings = true }
+            Button("Settings", systemImage: "gearshape") { tab = .settings }
             Button("Offline copies", systemImage: "tray") { showOfflineCopies = true }
             Button("Disconnect", role: .destructive) {
                 Task {
@@ -378,30 +410,52 @@ struct MailboxView: View {
         scope.query = box.query
     }
 
-    private func rowLabel(_ row: MailboxRow) -> some View {
+    private func rowLabel(_ row: MailboxRow, showAvatar: Bool) -> some View {
         let message = row.message
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(message.senderName.isEmpty ? message.sender : message.senderName)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text(message.subject.isEmpty ? "(No subject)" : message.subject)
-                .fontWeight(row.unread ? .semibold : .regular)
-            if let date = message.date {
-                Text(date).font(.caption).foregroundStyle(.secondary)
+        let sender = message.senderName.isEmpty ? message.sender : message.senderName
+        let chips = Array(MailStyle.userTags(message.tags).prefix(3))
+        let threadCount = row.count ?? 1
+        return HStack(alignment: .top, spacing: 12) {
+            if showAvatar {
+                InitialsAvatar(name: sender, size: 36)
             }
-            if let count = row.count, count > 1 {
-                Text("\(count) messages").font(.caption).foregroundStyle(.secondary)
-            }
-            if !message.tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    if row.unread {
+                        Circle().fill(Color.accentColor).frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
+                    }
+                    Text(sender)
+                        .font(.subheadline)
+                        .fontWeight(row.unread ? .semibold : .regular)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(MailStyle.listDate(message.date))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text(message.subject.isEmpty ? "(No subject)" : message.subject)
+                    .font(.subheadline)
+                    .foregroundStyle(row.unread ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+                if !chips.isEmpty || threadCount > 1 {
                     HStack(spacing: 5) {
-                        ForEach(message.tags, id: \.self) { tag in
+                        ForEach(chips, id: \.self) { tag in
                             TagBadge(name: tag, override: tagColors[tag])
+                        }
+                        Spacer(minLength: 4)
+                        if threadCount > 1 {
+                            Text("\(threadCount)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("\(threadCount) messages")
                         }
                     }
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     @MainActor private func loadCatalog() async {

@@ -24,6 +24,12 @@ struct ConversationReader: View {
     @State private var mutationError: String?
     @State private var undoToken: String?
     @State private var mutating = false
+    @State private var showDetails = false
+    @State private var moving = false
+    @State private var sourcePreview: DownloadedAttachment?
+    @State private var sourceError: String?
+    @State private var downloadingSource = false
+    @State private var preferTextOverride: Bool?
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -35,6 +41,7 @@ struct ConversationReader: View {
                         Button("Retry") { Task { await load() } }
                     }
                     if let mutationError { Text(mutationError).foregroundStyle(.red) }
+                    if let sourceError { Text(sourceError).foregroundStyle(.red) }
                     if let undoToken {
                         Button("Undo last change") { Task { await undo(undoToken) } }
                             .disabled(mutating)
@@ -55,10 +62,9 @@ struct ConversationReader: View {
                             ReaderCard(
                                     server: server, message: message, tagColors: tagColors,
                                     expanded: message.id == selected.id, onSessionExpired: onSessionExpired,
-                                    onCompose: onCompose, offline: conversationIsOffline, preferences: preferences,
-                                    onAction: canWrite ? { action in await mutate(["actions", action.rawValue], ids: [message.id]) } : nil,
-                                    onAutomaticRead: canWrite ? { await markOpenedRead(message.id) } : nil,
-                                    canMove: canWrite && canMove, onMoved: { await load() }
+                                    offline: conversationIsOffline, preferText: preferText,
+                                    preferences: preferences,
+                                    onAutomaticRead: canWrite ? { await markOpenedRead(message.id) } : nil
                                 )
                                 .id(message.id)
                         }
@@ -75,6 +81,30 @@ struct ConversationReader: View {
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
+        .safeAreaInset(edge: .bottom) {
+            if let target = targetMessage, !conversationIsOffline {
+                actionBar(target)
+            }
+        }
+        .sheet(isPresented: $showDetails) {
+            if let target = targetMessage {
+                MessageDetailsView(
+                    server: server, messageID: target.id,
+                    hasUnsubscribe: target.details.hasUnsubscribe == true, onSessionExpired: onSessionExpired
+                )
+            }
+        }
+        .sheet(isPresented: $moving) {
+            if let target = targetMessage {
+                MoveMailView(
+                    server: server, messageID: target.id, subject: target.summary.subject,
+                    onSessionExpired: onSessionExpired, onFinished: { Task { await load() } }
+                )
+            }
+        }
+        .sheet(item: $sourcePreview) { file in
+            AttachmentPreview(file: file)
+        }
         .toolbar {
             Button("Previous conversation", systemImage: "chevron.up") { onPrevious?() }
                 .disabled(onPrevious == nil)
@@ -95,6 +125,105 @@ struct ConversationReader: View {
         .navigationTitle("Conversation")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+    }
+
+    private var preferText: Bool { preferTextOverride ?? preferences.preferText }
+
+    private var preferTextBinding: Binding<Bool> {
+        Binding<Bool>(get: { preferText }, set: { preferTextOverride = $0 })
+    }
+
+    /// The message the bottom bar acts on: the opened one, else the newest.
+    private var targetMessage: OpenedMail? {
+        guard let conversation else { return nil }
+        if let match = conversation.messages.first(where: { $0.id == selected.id }) { return match }
+        return conversation.messages.last
+    }
+
+    private func barIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.title3)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func actionBar(_ message: OpenedMail) -> some View {
+        let labelNames = Array(Set(tagColors.keys).union(MailStyle.userTags(message.summary.tags))).sorted()
+        return HStack(spacing: 0) {
+            if canWrite {
+                Button {
+                    Task { await mutate(["actions", MailAction.archive.rawValue], ids: [message.id]) }
+                } label: { barIcon("archivebox") }
+                    .disabled(mutating)
+                    .accessibilityLabel("Archive")
+                Menu {
+                    if labelNames.isEmpty { Text("No labels") }
+                    ForEach(labelNames, id: \.self) { name in
+                        let present = message.summary.tags.contains(name)
+                        Button(name, systemImage: present ? "checkmark" : "tag") {
+                            Task {
+                                await mutate(["tags"], ids: [message.id],
+                                             add: present ? [] : [name], remove: present ? [name] : [])
+                            }
+                        }
+                    }
+                } label: { barIcon("tag") }
+                    .disabled(mutating)
+                    .accessibilityLabel("Labels")
+            }
+            if let onCompose {
+                Menu {
+                    Button("Reply") { onCompose("reply", message.id) }
+                    Button("Reply all") { onCompose("reply_all", message.id) }
+                    Button("Forward") { onCompose("forward", message.id) }
+                } label: { barIcon("arrowshape.turn.up.left") }
+                    .accessibilityLabel("Reply")
+            }
+            Menu {
+                if canWrite {
+                    ForEach(MailAction.allCases, id: \.self) { action in
+                        Button(action.title, systemImage: action.symbol) {
+                            Task { await mutate(["actions", action.rawValue], ids: [message.id]) }
+                        }
+                    }
+                    Divider()
+                }
+                Button("Message details…", systemImage: "info.circle") { showDetails = true }
+                if canWrite && canMove {
+                    Button("Move to folder…", systemImage: "folder") { moving = true }
+                }
+                Button("View message source", systemImage: "doc.text.magnifyingglass") {
+                    Task { await openSource(message.id) }
+                }
+                .disabled(downloadingSource)
+                if message.hasHtml {
+                    Divider()
+                    Picker("Message format", selection: preferTextBinding) {
+                        Text("Text").tag(true)
+                        Text("Formatted").tag(false)
+                    }
+                }
+            } label: { barIcon("ellipsis.circle") }
+                .accessibilityLabel("Message actions")
+        }
+        .padding(.horizontal, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
+    }
+
+    @MainActor private func openSource(_ id: String) async {
+        guard !downloadingSource else { return }
+        downloadingSource = true
+        sourceError = nil
+        defer { downloadingSource = false }
+        do {
+            let (data, _) = try await server.request(["messages", id, "source"])
+            sourcePreview = try await Task.detached { try DownloadedAttachment(data: data, name: "Message.eml") }.value
+        } catch {
+            if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
+            else { sourceError = error.localizedDescription }
+        }
     }
 
     private var subject: String {
@@ -226,44 +355,33 @@ struct ConversationReader: View {
 private struct ReaderCard: View {
     let server: MailServer
     let onSessionExpired: (MailError) -> Void
-    let onCompose: ((String, String) -> Void)?
     let offline: Bool
     let preferences: ReaderPreferences
-    let onAction: ((MailAction) async -> Void)?
+    let preferText: Bool
     let onAutomaticRead: (() async -> Void)?
-    let canMove: Bool
-    let onMoved: () async -> Void
     let message: OpenedMail
     let tagColors: [String: String]
     @State private var expanded: Bool
     @State private var showFullBody: Bool
-    @State private var preferText: Bool
     @State private var automaticReadAttempted = false
     @State private var formatted = false
     @State private var preview: DownloadedAttachment?
     @State private var downloadError: String?
     @State private var downloading = false
-    @State private var showDetails = false
-    @State private var moving = false
 
     init(
         server: MailServer, message: OpenedMail, tagColors: [String: String],
         expanded: Bool, onSessionExpired: @escaping (MailError) -> Void,
-        onCompose: ((String, String) -> Void)?, offline: Bool, preferences: ReaderPreferences,
-        onAction: ((MailAction) async -> Void)?, onAutomaticRead: (() async -> Void)?,
-        canMove: Bool = false, onMoved: @escaping () async -> Void = {}
+        offline: Bool, preferText: Bool, preferences: ReaderPreferences,
+        onAutomaticRead: (() async -> Void)?
     ) {
-        self.canMove = canMove
-        self.onMoved = onMoved
         self.server = server
         self.onSessionExpired = onSessionExpired
-        self.onCompose = onCompose
         self.offline = offline
+        self.preferText = preferText
         self.preferences = preferences
-        self.onAction = onAction
         self.onAutomaticRead = onAutomaticRead
         _showFullBody = State(initialValue: !preferences.foldQuotes)
-        _preferText = State(initialValue: preferences.preferText)
         self.message = message
         self.tagColors = tagColors
         _expanded = State(initialValue: expanded)
@@ -273,10 +391,10 @@ private struct ReaderCard: View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 12) {
                 recipients
-                if !message.summary.tags.isEmpty {
+                if !userTags.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 5) {
-                            ForEach(message.summary.tags, id: \.self) { tag in
+                            ForEach(userTags, id: \.self) { tag in
                                 TagBadge(name: tag, override: tagColors[tag])
                             }
                         }
@@ -286,54 +404,33 @@ private struct ReaderCard: View {
                     Button {
                         Task { await download(attachment) }
                     } label: {
-                        Label {
-                            VStack(alignment: .leading) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "doc")
+                                .font(.title3)
+                                .foregroundStyle(Color.accentColor)
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(attachment.name.isEmpty ? "Attachment" : attachment.name)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
                                 Text("\(attachment.mimeType) · \(attachment.size.formatted(.byteCount(style: .file)))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                        } icon: {
-                            Image(systemName: "paperclip")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote)
+                                .foregroundStyle(.tertiary)
                         }
+                        .padding(10)
+                        .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
                     }
+                    .buttonStyle(.plain)
                     .disabled(downloading || offline)
                 }
                 if downloading { ProgressView("Opening attachment") }
                 if let downloadError { Text(downloadError).foregroundStyle(.red) }
                 Divider()
-                if let onCompose, !offline {
-                    Menu("Respond", systemImage: "arrowshape.turn.up.left") {
-                        Button("Reply") { onCompose("reply", message.id) }
-                        Button("Reply all") { onCompose("reply_all", message.id) }
-                        Button("Forward") { onCompose("forward", message.id) }
-                    }
-                }
-                if let onAction, !offline {
-                    Menu("Message actions", systemImage: "ellipsis.circle") {
-                        ForEach(MailAction.allCases, id: \.self) { action in
-                            Button(action.title, systemImage: action.symbol) { Task { await onAction(action) } }
-                        }
-                        Divider()
-                        Button("Message details…", systemImage: "info.circle") { showDetails = true }
-                        if canMove {
-                            Button("Move to folder…", systemImage: "folder") { moving = true }
-                        }
-                    }
-                    Button("View message source", systemImage: "doc.text.magnifyingglass") {
-                        Task { await download(path: ["messages", message.id, "source"], name: "Message.eml") }
-                    }
-                    .disabled(downloading)
-                } else if !offline {
-                    Button("Message details…", systemImage: "info.circle") { showDetails = true }
-                }
-                if message.hasHtml, !offline {
-                    Picker("Message format", selection: $preferText) {
-                        Text("Text").tag(true)
-                        Text("Formatted").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                }
                 if message.hasHtml, !offline, !preferText {
                     FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired, embedded: true)
                         .frame(height: 340)
@@ -345,15 +442,17 @@ private struct ReaderCard: View {
             .padding(.top, 12)
         } label: {
             HStack(alignment: .top, spacing: 10) {
-                Text(String(sender.prefix(1)).uppercased())
-                    .font(.subheadline.bold())
-                    .frame(width: 34, height: 34)
-                    .background(Color.accentColor.opacity(0.15), in: Circle())
-                    .accessibilityHidden(true)
+                InitialsAvatar(name: sender, size: 34)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(sender).font(.headline)
-                    if let date = message.summary.date {
-                        Text(date).font(.caption).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(sender).font(.headline).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(MailStyle.listDate(message.summary.date))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if expanded, message.summary.date != nil {
+                        Text(MailStyle.longDate(message.summary.date))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     if !expanded && !message.foldedBody.isEmpty {
                         Text(message.foldedBody).font(.subheadline)
@@ -377,18 +476,6 @@ private struct ReaderCard: View {
         }
         .sheet(isPresented: $formatted) {
             FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired)
-        }
-        .sheet(isPresented: $showDetails) {
-            MessageDetailsView(
-                server: server, messageID: message.id,
-                hasUnsubscribe: message.details.hasUnsubscribe == true, onSessionExpired: onSessionExpired
-            )
-        }
-        .sheet(isPresented: $moving) {
-            MoveMailView(
-                server: server, messageID: message.id, subject: message.summary.subject,
-                onSessionExpired: onSessionExpired, onFinished: { Task { await onMoved() } }
-            )
         }
         .sheet(item: $preview) { file in
             AttachmentPreview(file: file)
@@ -432,6 +519,8 @@ private struct ReaderCard: View {
             else { downloadError = error.localizedDescription }
         }
     }
+
+    private var userTags: [String] { MailStyle.userTags(message.summary.tags) }
 
     private var sender: String {
         let summary = message.summary

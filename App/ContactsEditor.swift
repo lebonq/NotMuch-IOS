@@ -188,6 +188,7 @@ struct ContactsEditor: View {
     @State private var serverBook: ContactBook?
     @State private var serverVersion: String?
     @State private var filter = ""
+    @State private var groupFilter: String?
     @State private var error: String?
     @State private var notice: String?
     @State private var busy = false
@@ -218,6 +219,7 @@ struct ContactsEditor: View {
                         }
                     } footer: { Text("Changes are saved together as one complete book.") }
                 }
+                if !book.groups.isEmpty { Section { groupChips(book).listRowInsets(EdgeInsets()) } }
                 peopleSection(book)
                 groupsSection(book)
                 if canEdit { Section("Import and export") { transferRows } }
@@ -269,7 +271,8 @@ struct ContactsEditor: View {
         var visible: [EntryRow] = []
         for (position, entry) in book.entries.enumerated() {
             let text = ([entry.name, entry.email] + (entry.additionalEmails ?? [])).joined(separator: " ")
-            if filter.isEmpty || text.localizedCaseInsensitiveContains(filter) {
+            let inGroup = groupFilter == nil || (book.groups[groupFilter ?? ""] ?? []).contains(entry.email)
+            if inGroup && (filter.isEmpty || text.localizedCaseInsensitiveContains(filter)) {
                 visible.append(EntryRow(id: position, entry: entry))
             }
         }
@@ -279,12 +282,33 @@ struct ContactsEditor: View {
                 Button {
                     if canEdit { entryTarget = EntryTarget(index: item.id, entry: entry) }
                 } label: {
-                    VStack(alignment: .leading) {
-                        Text(entry.name.isEmpty ? entry.email : entry.name).foregroundStyle(.primary)
-                        if !entry.name.isEmpty { Text(entry.email).foregroundStyle(.secondary) }
-                        ForEach(entry.additionalEmails ?? [], id: \.self) { Text($0).foregroundStyle(.secondary) }
+                    HStack(spacing: 12) {
+                        InitialsAvatar(name: entry.name.isEmpty ? entry.email : entry.name, size: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.name.isEmpty ? entry.email : entry.name).foregroundStyle(.primary)
+                            if !entry.name.isEmpty {
+                                Text(entry.email).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            ForEach(entry.additionalEmails ?? [], id: \.self) {
+                                Text($0).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            let memberships = groupNames(of: entry, in: book)
+                            if !memberships.isEmpty {
+                                HStack(spacing: 4) {
+                                    ForEach(memberships, id: \.self) { name in
+                                        Text(name)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.secondary.opacity(0.15), in: Capsule())
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+                .buttonStyle(.plain)
                 .swipeActions {
                     if canEdit {
                         Button("Delete", role: .destructive) { self.book?.entries.remove(at: item.id) }
@@ -292,6 +316,37 @@ struct ContactsEditor: View {
                 }
             }
         }
+    }
+
+    private func groupNames(of entry: ContactBook.Entry, in book: ContactBook) -> [String] {
+        book.groups.keys.sorted().filter { (book.groups[$0] ?? []).contains(entry.email) }
+    }
+
+    private func groupChips(_ book: ContactBook) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip("All \u{00B7} \(book.entries.count)", selected: groupFilter == nil) { groupFilter = nil }
+                ForEach(book.groups.keys.sorted(), id: \.self) { name in
+                    chip("\(name) \u{00B7} \(book.groups[name]?.count ?? 0)", selected: groupFilter == name) {
+                        groupFilter = name
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(selected ? Color.accentColor : Color.secondary.opacity(0.15), in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func groupsSection(_ book: ContactBook) -> some View {
