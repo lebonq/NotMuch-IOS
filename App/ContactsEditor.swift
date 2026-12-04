@@ -237,6 +237,7 @@ struct ContactsEditor: View {
         .navigationTitle("Contacts")
         .navigationBarTitleDisplayMode(.inline)
         .listStyle(.plain)
+        .listSectionSpacing(.compact)
         .nmScreenBackground()
         .toolbar {
             if canEdit && book != nil {
@@ -268,15 +269,15 @@ struct ContactsEditor: View {
     @ViewBuilder private var transferRows: some View {
         HStack(spacing: 14) {
             if canEdit {
-                Button("Import") {
+                Button {
                     if dirty { error = "Save or discard your changes before importing." }
                     else { showImport = true }
-                }
+                } label: { Text("Import").nmSecondaryButton() }
                 .buttonStyle(.borderless)
             }
-            Button("Export vCard") { Task { await export("vcard") } }
+            Button { Task { await export("vcard") } } label: { Text("Export vCard").nmSecondaryButton() }
                 .buttonStyle(.borderless)
-            Button("Export TOML") { Task { await export("toml") } }
+            Button { Task { await export("toml") } } label: { Text("Export TOML").nmSecondaryButton() }
                 .buttonStyle(.borderless)
             Spacer(minLength: 0)
         }
@@ -413,6 +414,7 @@ struct ContactsEditor: View {
                     .frame(minHeight: 36, alignment: .leading)
                 }
                 .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
+                .listRowBackground(Color.nmBackground)
                 .swipeActions {
                     if canEdit { Button("Delete", role: .destructive) { self.book?.groups[name] = nil } }
                 }

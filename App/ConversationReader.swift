@@ -40,10 +40,10 @@ struct ConversationReader: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Text(subject)
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.system(size: 19, weight: .bold))
                         .foregroundStyle(Color.nmText)
                         .accessibilityAddTraits(.isHeader)
-                        .padding(.top, 12)
+                        .padding(.top, 8)
                     if let conversation {
                         conversationHeader(conversation)
                     }
@@ -194,7 +194,7 @@ struct ConversationReader: View {
         let count = conversation.messages.count
         var meta = "\(count) \(count == 1 ? "message" : "messages")"
         if attachments > 0 { meta += " · \(attachments) \(attachments == 1 ? "attachment" : "attachments")" }
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 4) {
             if !labels.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
@@ -206,7 +206,7 @@ struct ConversationReader: View {
             }
             Text(meta).font(.system(size: 13)).foregroundStyle(Color.nmMuted)
         }
-        .padding(.top, 6)
+        .padding(.top, 4)
     }
 
     private func actionBar(_ message: OpenedMail) -> some View {
@@ -449,7 +449,8 @@ private struct ReaderCard: View {
                 .accessibilityAddTraits(.isButton)
             if expanded { expandedContent }
         }
-        .padding(.vertical, expanded ? 12 : 9)
+        .padding(.vertical, expanded ? 12 : 0)
+        .frame(minHeight: expanded ? nil : 36)
         .task(id: expanded && !offline) {
             guard expanded, !offline, let onAutomaticRead,
                   ReaderPreferences.automaticReadPolicies.contains(preferences.markRead), !automaticReadAttempted,

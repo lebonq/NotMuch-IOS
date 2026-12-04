@@ -357,7 +357,7 @@ private struct LabelInlineEditor: View {
                     .font(.system(size: 14, design: .monospaced))
                     .nmField()
                 if !hex.isEmpty {
-                    Button("Auto") { hex = "" }.font(.footnote).buttonStyle(.bordered)
+                    Button { hex = "" } label: { Text("Auto").nmSecondaryButton() }.buttonStyle(.borderless)
                 }
             }
             Toggle("Hide from lists", isOn: $isHidden)
@@ -426,7 +426,8 @@ private struct RenameLabelView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .nmListField()
-                Button("Preview") { Task { await runPreview() } }
+                Button { Task { await runPreview() } } label: { Text("Preview").nmSecondaryButton() }
+                    .buttonStyle(.borderless)
                     .disabled(trimmed.isEmpty || trimmed == source || busy)
             }
             if let preview, previewed == trimmed {

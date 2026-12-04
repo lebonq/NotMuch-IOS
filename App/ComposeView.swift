@@ -84,7 +84,7 @@ struct ComposeView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.nmBackground)
+            .background(Color.nmBackground.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let draft { bottomBar(draft) }
             }
@@ -159,7 +159,9 @@ struct ComposeView: View {
         .interactiveDismissDisabled(busy || draft?.fields != savedFields)
     }
 
-    private func headerRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+    private func headerRow<Content: View>(
+        _ label: String, boxed: Bool = true, @ViewBuilder content: () -> Content
+    ) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Text(label)
@@ -167,17 +169,26 @@ struct ComposeView: View {
                     .foregroundStyle(Color.nmMuted)
                     .frame(width: 52, alignment: .leading)
                     .accessibilityHidden(true)
-                content()
+                if boxed {
+                    HStack(spacing: 6) { content() }
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 34)
+                        .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
+                } else {
+                    content()
+                }
             }
-            .frame(minHeight: 40)
+            .frame(minHeight: 34)
             .padding(.horizontal, 12)
+            .padding(.vertical, 6)
             Rectangle().fill(Color.nmDivider).frame(height: 1)
         }
     }
 
     @ViewBuilder private func editor(_ draft: Draft) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            headerRow("From") {
+            headerRow("From", boxed: false) {
                 Picker("From account", selection: field(\.account, fallback: nil)) {
                     Text("Choose an account").tag(nil as String?)
                     ForEach(accounts) { account in
@@ -187,6 +198,7 @@ struct ComposeView: View {
                 .pickerStyle(.menu)
                 .labelsHidden()
                 .accessibilityLabel("From account")
+                .nmSecondaryButton()
                 Spacer(minLength: 0)
             }
             recipient(.to, trailingButton: showCcBcc ? nil : "Cc/Bcc")
@@ -205,9 +217,19 @@ struct ComposeView: View {
             bodyEditor(draft)
             if !draft.attachments.isEmpty { attachmentChips(draft) }
             HStack {
-                Button("Save draft") { Task { await perform { _ = try await save() } } }
+                Button { Task { await perform { _ = try await save() } } } label: {
+                    Text("Save draft").nmSecondaryButton()
+                }
                 Spacer()
-                Button("Discard draft", role: .destructive) { discard = true }
+                Button { discard = true } label: {
+                    Text("Discard draft")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.nmError)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 32)
+                        .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
+                }
             }
             .font(.system(size: 14))
             .padding(.horizontal, 12).padding(.vertical, 10)

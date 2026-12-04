@@ -47,6 +47,7 @@ struct MailboxView: View {
     @State private var showDrawer = false
     @State private var lastSync: Date?
     @State private var showOutbox = false
+    @State private var moveTarget: MoveTarget?
     @State private var outboxItems: [OutboxItem] = []
 
     private var uncertainCount: Int { outboxItems.filter { $0.state == "uncertain" }.count }
@@ -91,6 +92,13 @@ struct MailboxView: View {
         }
         .sheet(item: $composer) { target in
             ComposeView(server: server, target: target, accounts: accounts, onSessionExpired: onSessionExpired)
+        }
+        .sheet(item: $moveTarget) { target in
+            MoveMailView(
+                server: server, messageID: target.id, subject: target.subject,
+                onSessionExpired: onSessionExpired,
+                onFinished: { Task { await load(reset: true, preservePages: true) } }
+            )
         }
         .task { await loadCatalog() }
         .task(id: scope) {
@@ -566,6 +574,11 @@ struct MailboxView: View {
                     } catch { presentMutation(error) }
                 }
             }
+            if capabilities?.features.contains("physical_operations") == true {
+                Button("Move to folder…", systemImage: "folder") {
+                    moveTarget = MoveTarget(id: row.message.id, subject: row.message.subject)
+                }
+            }
             Button("Select", systemImage: "checkmark.circle") {
                 selecting = true
                 selection = [row.id]
@@ -706,4 +719,10 @@ struct MailboxView: View {
         if let mailError = failure as? MailError, mailError.expired { onSessionExpired(mailError) }
         else { error = failure.localizedDescription }
     }
+}
+
+/// The message a long-pressed row asks to move.
+private struct MoveTarget: Identifiable {
+    let id: String
+    let subject: String
 }

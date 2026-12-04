@@ -34,7 +34,11 @@ struct OfflineSettingsView: View {
                 .pickerStyle(.segmented)
                 if choice.wrappedValue == .custom {
                     DatePicker("From", selection: $from, displayedComponents: .date)
+                        .datePickerStyle(.compact)
+                        .nmField()
                     DatePicker("To", selection: $to, displayedComponents: .date)
+                        .datePickerStyle(.compact)
+                        .nmField()
                 }
                 if let query = policy.query(now: Date()) {
                     Text(rangeText).font(.footnote).foregroundStyle(Color.nmMuted)
@@ -63,8 +67,8 @@ struct OfflineSettingsView: View {
                 }
                 if downloader.running {
                     ProgressView(value: Double(downloader.done), total: Double(max(downloader.total, 1)))
-                    Button("Cancel") { downloader.cancel() }
-                        .buttonStyle(.bordered)
+                    Button { downloader.cancel() } label: { Text("Cancel").nmSecondaryButton() }
+                        .buttonStyle(.borderless)
                 } else {
                     Button("Download now") {
                         downloader.start(server: server, policy: policy, pageSize: pageSize, onSessionExpired: onSessionExpired)

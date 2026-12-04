@@ -86,7 +86,8 @@ struct MailSettings: View {
                         Text("Automatic").tag("automatic")
                     }
                     if isAdmin {
-                        Button("Save reading defaults") { Task { await saveReader() } }
+                        Button { Task { await saveReader() } } label: { Text("Save reading defaults").nmSecondaryButton() }
+                            .buttonStyle(.borderless)
                             .disabled(self.reader == savedReader)
                     }
                 }
@@ -165,7 +166,8 @@ struct MailSettings: View {
         }
         .nmScreenBackground()
         .listSectionSpacing(.compact)
-        .environment(\.defaultMinListRowHeight, 36)
+        .environment(\.defaultMinListRowHeight, 38)
+        .font(.system(size: 15))
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(busy)
@@ -222,7 +224,7 @@ struct MailSettings: View {
                     .disabled(sync?.running == true)
             }
         }
-        .padding(.vertical, 4)
+        .padding(10)
     }
 
     private func settingsRow(_ title: String, _ subtitle: String, _ symbol: String) -> some View {
