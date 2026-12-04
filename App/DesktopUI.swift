@@ -1,0 +1,207 @@
+import SwiftUI
+
+extension Color {
+    static let nmBackground = Color("NMBackground")
+    static let nmPanel = Color("NMPanel")
+    static let nmRaised = Color("NMRaised")
+    static let nmLine = Color("NMLine")
+    static let nmDivider = Color("NMDivider")
+    static let nmText = Color("NMText")
+    static let nmSecondary = Color("NMSecondary")
+    static let nmMuted = Color("NMMuted")
+    static let nmFaint = Color("NMFaint")
+    static let nmAccentSoft = Color("NMAccentSoft")
+    static let nmOK = Color("NMOK")
+    static let nmWarn = Color("NMWarn")
+    static let nmWarnSoft = Color("NMWarnSoft")
+    static let nmError = Color("NMError")
+    static let nmStatusBar = Color("NMStatusBar")
+}
+
+struct SectionHeader: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title.uppercased())
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(0.6)
+            .foregroundStyle(Color.nmFaint)
+            .padding(.top, 8)
+            .padding(.bottom, 3)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct MailRow: View {
+    let sender: String
+    let date: String
+    let subject: String
+    let unread: Bool
+    var thread: String? = nil
+    let labels: [String]
+    let tagColors: [String: String]
+    var attachment: Bool = false
+
+    init(sender: String, date: String, subject: String, unread: Bool, thread: String? = nil,
+         labels: [String], tagColors: [String: String], attachment: Bool = false) {
+        self.sender = sender
+        self.date = date
+        self.subject = subject
+        self.unread = unread
+        self.thread = thread
+        self.labels = labels
+        self.tagColors = tagColors
+        self.attachment = attachment
+    }
+
+    var body: some View {
+        let userLabels = MailStyle.userTags(labels)
+        HStack(alignment: .top, spacing: 8) {
+            Circle()
+                .fill(unread ? Color.accentColor : Color.clear)
+                .frame(width: 8, height: 8)
+                .padding(.top, 5)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(sender)
+                        .font(.system(size: 15, weight: unread ? .semibold : .regular))
+                        .lineLimit(1)
+                    Spacer()
+                    Text(date)
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(unread ? Color.nmText : Color.nmMuted)
+                }
+                HStack {
+                    Text(subject)
+                        .font(.system(size: 13))
+                        .foregroundStyle(unread ? Color.nmText : Color.nmMuted)
+                        .lineLimit(1)
+                    if let thread {
+                        Text(thread)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    Spacer(minLength: 4)
+                    if attachment {
+                        Image(systemName: "paperclip")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.nmMuted)
+                    }
+                    if let first = userLabels.first {
+                        TagBadge(name: first, override: tagColors[first])
+                        if userLabels.count > 1 {
+                            Text("+\(userLabels.count - 1)")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.nmMuted)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 7)
+        .padding(.leading, 10)
+        .padding(.trailing, 14)
+        .background(unread ? Color.nmPanel : Color.clear)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct StatusStrip: View {
+    let text: String
+    let trailing: String?
+    let ok: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Color.nmDivider).frame(height: 1)
+            HStack(spacing: 7) {
+                Circle().fill(ok ? Color.nmOK : Color.nmWarn).frame(width: 7, height: 7)
+                Text(text).font(.system(size: 12)).foregroundStyle(Color.nmMuted).lineLimit(1)
+                Spacer()
+                if let trailing {
+                    Text(trailing).font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: 28)
+        .background(Color.nmStatusBar)
+    }
+}
+
+struct DecisionBanner: View {
+    let text: String
+    let action: String
+    let onTap: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 13))
+            Text(text)
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .accessibilityLabel(text)
+            Spacer(minLength: 4)
+            Button(action: onTap) {
+                Text("\(action) \u{203A}").font(.system(size: 13, weight: .semibold))
+            }
+        }
+        .foregroundStyle(Color.nmWarn)
+        .padding(.horizontal, 14)
+        .frame(height: 34)
+        .background(Color.nmWarnSoft)
+    }
+}
+
+struct KeyValueRow: View {
+    let title: String
+    var value: String? = nil
+    var systemImage: String? = nil
+
+    init(title: String, value: String? = nil, systemImage: String? = nil) {
+        self.title = title
+        self.value = value
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let systemImage {
+                Image(systemName: systemImage).foregroundStyle(Color.nmMuted)
+            }
+            Text(title).font(.system(size: 15))
+            Spacer()
+            if let value {
+                Text(value).font(.system(size: 14)).foregroundStyle(Color.nmMuted)
+            }
+        }
+        .frame(minHeight: 40)
+    }
+}
+
+enum MailSections {
+    static func section(for date: Date?, now: Date, calendar: Calendar) -> String {
+        guard let date else { return "OLDER" }
+        if calendar.isDate(date, inSameDayAs: now) { return "TODAY" }
+        if let y = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: y) { return "YESTERDAY" }
+        return "OLDER"
+    }
+
+    static func group<T>(_ items: [T], date: (T) -> Date?, now: Date, calendar: Calendar) -> [(title: String, items: [T])] {
+        var result: [(title: String, items: [T])] = []
+        for item in items {
+            let title = section(for: date(item), now: now, calendar: calendar)
+            if let last = result.last, last.title == title {
+                result[result.count - 1].items.append(item)
+            } else {
+                result.append((title: title, items: [item]))
+            }
+        }
+        return result
+    }
+}
