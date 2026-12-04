@@ -75,9 +75,12 @@ final class ScreenshotTests: XCTestCase {
             // The first message of the conversation is HTML; expand it to show the fitted, edge-to-edge rendering.
             row("Studio North", in: app).tap()
             XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
-            let first = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Here are the first sketches")).firstMatch
-            XCTAssertTrue(first.waitForExistence(timeout: 10), "HTML message header missing")
-            first.tap()
+            // The HTML message may already be expanded; otherwise expand it from its folded header.
+            if !app.webViews.firstMatch.waitForExistence(timeout: 5) {
+                let first = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio North")).firstMatch
+                XCTAssertTrue(first.waitForExistence(timeout: 10), "HTML message header missing")
+                first.tap()
+            }
             XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 15), "Formatted message did not load")
             // Give images and the fit-to-width pass time to settle, then return to the top of the conversation.
             Thread.sleep(forTimeInterval: 1.5)
