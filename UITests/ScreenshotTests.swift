@@ -7,7 +7,7 @@ final class ScreenshotTests: XCTestCase {
     private enum Screen: String, CaseIterable {
         case inbox, mailboxes, reader, labels, compose, outbox, settings
         case details, move, labelManager, smartFolders, contacts, accounts, movesReview
-        case search, drawer, draftsOutbox, labelPicker, offline, connect
+        case search, drawer, draftsOutbox, labelPicker, offline, connect, newsletter
     }
 
     override func setUp() {
@@ -36,6 +36,7 @@ final class ScreenshotTests: XCTestCase {
     func testLabelPicker() throws { try captureBothThemes(.labelPicker) }
     func testOffline() throws { try captureBothThemes(.offline) }
     func testConnect() throws { try captureBothThemes(.connect) }
+    func testNewsletter() throws { try captureBothThemes(.newsletter) }
 
     private func captureBothThemes(_ screen: Screen) throws {
         let fixtures = try fixtureText()
@@ -70,6 +71,17 @@ final class ScreenshotTests: XCTestCase {
         case .reader:
             row("Studio North", in: app).tap()
             XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
+        case .newsletter:
+            // The first message of the conversation is HTML; expand it to show the fitted, edge-to-edge rendering.
+            row("Studio North", in: app).tap()
+            XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
+            let first = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Here are the first sketches")).firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 10), "HTML message header missing")
+            first.tap()
+            XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 15), "Formatted message did not load")
+            // Give images and the fit-to-width pass time to settle, then return to the top of the conversation.
+            Thread.sleep(forTimeInterval: 1.5)
+            app.swipeDown()
         case .labels:
             app.buttons["Mail options"].tap()
             app.buttons["Select messages"].tap()

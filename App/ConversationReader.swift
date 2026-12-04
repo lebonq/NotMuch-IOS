@@ -538,7 +538,6 @@ private struct ReaderCard: View {
             if let downloadError { Text(downloadError).foregroundStyle(Color.nmError) }
             if message.hasHtml, !offline, !preferText {
                 FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired, embedded: true)
-                    .frame(height: 340)
                 Button("Open formatted message full screen") { formatted = true }
             } else {
                 plainText

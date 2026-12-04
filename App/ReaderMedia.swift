@@ -17,6 +17,10 @@ struct FormattedMessageView: View {
     @State private var hiddenImages = 0
     @State private var truncatedImages = 0
     @State private var allowImages = false
+    @State private var contentHeight: CGFloat = 44
+    @State private var contentLoaded = false
+    /// The reader column's horizontal padding, which the embedded web view cancels to run edge to edge.
+    private let columnPadding: CGFloat = 12
 
     var body: some View {
         Group {
@@ -52,11 +56,21 @@ struct FormattedMessageView: View {
                 if truncatedImages > 0 {
                     Text("Some embedded images exceed the server limit.").font(.footnote)
                 }
-                IsolatedMailWebView(html: document) { url in
-                    link = url
-                    showLink = true
-                }
+                IsolatedMailWebView(
+                    html: document, scrolls: !embedded,
+                    onHeight: { height in
+                        if abs(height - contentHeight) > 1 { contentHeight = height }
+                    },
+                    onLoaded: { contentLoaded = true },
+                    onLink: { url in
+                        link = url
+                        showLink = true
+                    }
+                )
                 .id(document)
+                .frame(height: embedded ? (contentLoaded ? max(44, contentHeight) : 80) : nil)
+                .overlay { if !contentLoaded { ProgressView() } }
+                .padding(.horizontal, embedded ? -columnPadding : 0)
             } else {
                 ProgressView("Loading formatted message")
             }
@@ -66,6 +80,8 @@ struct FormattedMessageView: View {
     @MainActor private func load() async {
         document = nil
         error = nil
+        contentLoaded = false
+        contentHeight = 44
         do {
             let (data, response) = try await server.request(
                 ["messages", id, "html"],
@@ -78,11 +94,15 @@ struct FormattedMessageView: View {
                 ? "data: https: http:" : "data:"
             hiddenImages = Int(response.value(forHTTPHeaderField: "X-Remote-Images-Blocked") ?? "") ?? 0
             truncatedImages = Int(response.value(forHTTPHeaderField: "X-Inline-Images-Truncated") ?? "") ?? 0
+            // The embedded view never zooms by itself; the full-screen sheet stays pinch-zoomable.
+            let viewport = embedded
+                ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+                : "width=device-width, initial-scale=1"
             document = """
-            <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+            <!doctype html><meta name="viewport" content="\(viewport)">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(imageSources); style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
             <meta name="referrer" content="no-referrer">
-            <style>body{overflow-wrap:anywhere;margin:12px}img{max-width:100%;height:auto}</style>
+            <style>html,body{touch-action:auto!important}body{margin:0;padding:0 14px;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>
             \(html)
             """
         } catch {
@@ -93,29 +113,138 @@ struct FormattedMessageView: View {
     }
 }
 
+/// Forwards script messages to a weakly held target, so the web view's user content controller
+/// does not retain the coordinator.
+private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
+    }
+}
+
 private struct IsolatedMailWebView: UIViewRepresentable {
+    static let handlerName = "mailLayout"
+    /// Runs in the app's own content world, so it still executes while page scripts are disabled.
+    /// A document wider than the view (newsletter tables) is zoomed down to fit with no side padding
+    /// so its own backgrounds reach the edges; other mails keep the text margin.
+    static let fitScript = """
+    (function () {
+      function fit() {
+        var root = document.documentElement, body = document.body;
+        if (!root || !body) { return; }
+        root.style.removeProperty('zoom');
+        body.style.setProperty('padding', '0', 'important');
+        body.style.setProperty('margin', '0', 'important');
+        var available = window.innerWidth, needed = root.scrollWidth;
+        if (needed > available + 1) {
+          root.style.setProperty('zoom', String(available / needed));
+        } else {
+          body.style.removeProperty('padding');
+          body.style.removeProperty('margin');
+        }
+        window.webkit.messageHandlers.mailLayout.postMessage(needed);
+      }
+      fit();
+      window.addEventListener('load', fit);
+      window.addEventListener('resize', fit);
+    })();
+    """
+
     let html: String
+    /// The full-screen sheet scrolls and zooms itself; the embedded view sizes to its content.
+    let scrolls: Bool
+    let onHeight: (CGFloat) -> Void
+    let onLoaded: () -> Void
     let onLink: (URL) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onLink: onLink) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onHeight: onHeight, onLoaded: onLoaded, onLink: onLink)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let controller = WKUserContentController()
+        controller.addUserScript(WKUserScript(
+            source: Self.fitScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
+        controller.add(WeakScriptHandler(context.coordinator), contentWorld: .defaultClient, name: Self.handlerName)
+        config.userContentController = controller
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
+        view.isOpaque = true
+        view.backgroundColor = .white
+        view.underPageBackgroundColor = .white
+        view.scrollView.backgroundColor = .white
+        view.scrollView.contentInsetAdjustmentBehavior = scrolls ? .automatic : .never
+        if !scrolls {
+            view.scrollView.isScrollEnabled = false
+            view.scrollView.bounces = false
+            view.scrollView.showsVerticalScrollIndicator = false
+            view.scrollView.showsHorizontalScrollIndicator = false
+        }
+        context.coordinator.observe(view)
         view.loadHTMLString(html, baseURL: nil)
         return view
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.onHeight = onHeight
+        context.coordinator.onLoaded = onLoaded
+        context.coordinator.onLink = onLink
+    }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        let onLink: (URL) -> Void
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        let controller = uiView.configuration.userContentController
+        controller.removeScriptMessageHandler(forName: handlerName, contentWorld: .defaultClient)
+        controller.removeAllUserScripts()
+        coordinator.stop()
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        var onHeight: (CGFloat) -> Void
+        var onLoaded: () -> Void
+        var onLink: (URL) -> Void
         private var loadedDocument = false
+        private weak var webView: WKWebView?
+        private var observation: NSKeyValueObservation?
 
-        init(onLink: @escaping (URL) -> Void) { self.onLink = onLink }
+        init(onHeight: @escaping (CGFloat) -> Void, onLoaded: @escaping () -> Void, onLink: @escaping (URL) -> Void) {
+            self.onHeight = onHeight
+            self.onLoaded = onLoaded
+            self.onLink = onLink
+        }
+
+        func observe(_ view: WKWebView) {
+            webView = view
+            observation = view.scrollView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
+                self?.measure()
+            }
+        }
+
+        func stop() {
+            observation?.invalidate()
+            observation = nil
+        }
+
+        /// The native content height is the source of truth; it follows image loads and width changes.
+        func measure() {
+            guard let height = webView?.scrollView.contentSize.height, height > 0 else { return }
+            DispatchQueue.main.async { [weak self] in self?.onHeight(height) }
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            measure()
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            measure()
+            DispatchQueue.main.async { [weak self] in self?.onLoaded() }
+        }
 
         func webView(
             _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
