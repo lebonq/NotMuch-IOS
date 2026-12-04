@@ -160,20 +160,21 @@ struct AccountsManager: View {
     var body: some View {
         List {
             Section {
-                HStack(spacing: 8) {
-                    Text("Accounts").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.nmText)
-                    if isAdmin {
-                        Text("Admin")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.nmAccentSoft, in: Capsule())
+                if isAdmin {
+                    HStack(spacing: 8) {
+                        if isAdmin {
+                            Text("Admin")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.nmAccentSoft, in: Capsule())
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 }
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
                 if let error { Text(error).foregroundStyle(Color.nmError) }
                 if !isAdmin {
                     Text("Only server administrators can create, change or remove accounts. You can view them here.")
@@ -216,7 +217,9 @@ struct AccountsManager: View {
             }
         }
         .listStyle(.plain)
+        .nmScreenBackground()
         .navigationTitle("Accounts")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if isAdmin {
                 ToolbarItem(placement: .primaryAction) {

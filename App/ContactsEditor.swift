@@ -240,6 +240,7 @@ struct ContactsEditor: View {
         }
         .navigationTitle("Contacts")
         .listStyle(.plain)
+        .nmScreenBackground()
         .toolbar {
             if canEdit && book != nil {
                 ToolbarItem(placement: .primaryAction) {
@@ -404,9 +405,12 @@ struct ContactsEditor: View {
                 Button {
                     if canEdit { groupTarget = GroupTarget(name: name, members: book.groups[name] ?? []) }
                 } label: {
-                    VStack(alignment: .leading) {
-                        Text(name).foregroundStyle(.primary)
-                        Text((book.groups[name] ?? []).joined(separator: ", ")).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(name).font(.system(size: 15)).foregroundStyle(Color.nmText)
+                        Text((book.groups[name] ?? []).joined(separator: ", "))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(Color.nmMuted)
+                            .lineLimit(2)
                     }
                 }
                 .swipeActions {

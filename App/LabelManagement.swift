@@ -208,6 +208,7 @@ struct LabelManagementView: View {
                 .font(.footnote).foregroundStyle(Color.nmMuted)
             if loaded && names.isEmpty { Text("No labels yet.").foregroundStyle(.secondary) }
         }
+        .nmScreenBackground()
         .navigationTitle("Labels")
         .disabled(busy)
         .refreshable { await load() }

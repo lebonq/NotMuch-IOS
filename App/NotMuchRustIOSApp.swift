@@ -45,7 +45,7 @@ private struct InboxView: View {
                     server = saved
                 }
             } catch {
-                self.error = error.localizedDescription
+                // An unreadable keychain at launch just means no saved session; show the connect screen quietly.
             }
         }
     }

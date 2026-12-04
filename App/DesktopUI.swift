@@ -205,3 +205,12 @@ enum MailSections {
         return result
     }
 }
+
+extension View {
+    /// Desktop ground colour behind lists/forms (replaces system black/grey).
+    func nmScreenBackground() -> some View {
+        self
+            .scrollContentBackground(.hidden)
+            .background(Color.nmBackground.ignoresSafeArea())
+    }
+}

@@ -137,6 +137,7 @@ struct SearchView: View {
                 }
             }
             .listStyle(.plain)
+            .nmScreenBackground()
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $opened) { message in

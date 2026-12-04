@@ -25,10 +25,10 @@ struct OfflineSettingsView: View {
             .listRowBackground(Color.nmPanel)
             Section {
                 Picker("Window", selection: choice) {
-                    Text("Recent 50").tag(Choice.recent)
-                    Text("1 week").tag(Choice.week)
-                    Text("1 month").tag(Choice.month)
-                    Text("3 months").tag(Choice.threeMonths)
+                    Text("Recent").tag(Choice.recent)
+                    Text("1 wk").tag(Choice.week)
+                    Text("1 mo").tag(Choice.month)
+                    Text("3 mo").tag(Choice.threeMonths)
                     Text("Custom").tag(Choice.custom)
                 }
                 .pickerStyle(.segmented)
@@ -85,8 +85,7 @@ struct OfflineSettingsView: View {
             }
             .listRowBackground(Color.nmPanel)
         }
-        .scrollContentBackground(.hidden)
-        .background(Color.nmBackground)
+        .nmScreenBackground()
         .navigationTitle("Offline mail")
         .task {
             policy = OfflinePolicy.load(origin: server.origin)
@@ -152,7 +151,7 @@ struct OfflineSettingsView: View {
                 legend(Color.accentColor, "Messages")
                 legend(Color.nmRaised, "Free")
             }
-            Text("\(usage.count) conversations").font(.footnote).foregroundStyle(Color.nmMuted)
+            Text(usage.count == 1 ? "1 conversation" : "\(usage.count) conversations").font(.footnote).foregroundStyle(Color.nmMuted)
         }
         .padding(.vertical, 4)
     }

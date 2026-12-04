@@ -58,7 +58,8 @@ struct MailSettings: View {
         Form {
             if let error { Text(error).foregroundStyle(Color.nmError) }
             Section { serverCard }
-            Section("Appearance") {
+                .listRowBackground(Color.nmPanel)
+            Section(header: SectionHeader("Appearance")) {
                 Picker("Theme", selection: $theme) {
                     Text("System").tag("system")
                     Text("Light").tag("light")
@@ -66,8 +67,9 @@ struct MailSettings: View {
                 }
                 .pickerStyle(.segmented)
             }
+            .listRowBackground(Color.nmPanel)
             if let reader = Binding($reader) {
-                Section("Reading defaults") {
+                Section(header: SectionHeader("Reading defaults")) {
                     Picker("Message format", selection: reader.preferText) {
                         Text("Plain text").tag(true)
                         Text("Formatted").tag(false)
@@ -88,10 +90,11 @@ struct MailSettings: View {
                             .disabled(self.reader == savedReader)
                     }
                 }
+                .listRowBackground(Color.nmPanel)
                 .disabled(!isAdmin)
             }
             if capabilities?.permissions.contains("sync") == true {
-                Section("Sync") {
+                Section(header: SectionHeader("Sync")) {
                     Picker("Account", selection: $syncAccount) {
                         Text("All accounts").tag(nil as String?)
                         ForEach(accounts) { account in
@@ -108,8 +111,9 @@ struct MailSettings: View {
                         }
                     }
                 }
+                .listRowBackground(Color.nmPanel)
             }
-            Section("Mail organisation") {
+            Section(header: SectionHeader("Mail organisation")) {
                 NavigationLink {
                     LabelManagementView(server: server, onChange: onChange, onSessionExpired: onSessionExpired)
                 } label: { settingsRow("Labels", "Colours and names for tags", "tag") }
@@ -122,6 +126,7 @@ struct MailSettings: View {
                     } label: { settingsRow("Moves to review", "Pending file moves", "arrow.right.doc.on.clipboard") }
                 }
             }
+            .listRowBackground(Color.nmPanel)
             Section {
                 NavigationLink {
                     OfflineSettingsView(
@@ -142,7 +147,8 @@ struct MailSettings: View {
                         .textCase(nil)
                 }
             }
-            Section("Contacts and accounts") {
+            .listRowBackground(Color.nmPanel)
+            Section(header: SectionHeader("Contacts and accounts")) {
                 if capabilities?.features.contains("contact_book") == true {
                     NavigationLink {
                         ContactsEditor(server: server, canEdit: isAdmin, onSessionExpired: onSessionExpired)
@@ -155,8 +161,11 @@ struct MailSettings: View {
                     )
                 } label: { settingsRow("Accounts and sending identities", "Filters, sending and sync", "person.crop.circle") }
             }
+            .listRowBackground(Color.nmPanel)
         }
+        .nmScreenBackground()
         .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
         .disabled(busy)
         .refreshable { await load() }
         .task { await load() }

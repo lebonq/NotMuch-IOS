@@ -101,28 +101,61 @@ struct LabelChangesView: View {
     }
 
     let labels: [String]
+    var tagColors: [String: String] = [:]
     let onApply: ([String], [String]) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var changes: [String: Change] = [:]
     @State private var newLabel = ""
 
+    private func changeRow(_ label: String) -> some View {
+        let current = changes[label, default: .keep]
+        return HStack(spacing: 8) {
+            TagBadge(name: label, override: tagColors[label])
+            Spacer(minLength: 8)
+            Picker(label, selection: Binding(
+                get: { changes[label, default: .keep] },
+                set: { changes[label] = $0 }
+            )) {
+                ForEach(Change.allCases, id: \.self) { change in
+                    Text(change.rawValue).tag(change)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 180)
+            .accessibilityLabel(label)
+            .accessibilityValue(current.rawValue)
+        }
+        .listRowBackground(Color.nmPanel)
+        .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                ForEach(labels, id: \.self) { label in
-                    Picker(label, selection: Binding(
-                        get: { changes[label, default: .keep] },
-                        set: { changes[label] = $0 }
-                    )) {
-                        ForEach(Change.allCases, id: \.self) { change in
-                            Text(change.rawValue).tag(change)
-                        }
+                let userLabels = labels.filter { !MailStyle.systemTags.contains($0) }
+                let systemLabels = labels.filter { MailStyle.systemTags.contains($0) }
+                Section {
+                    ForEach(userLabels, id: \.self) { changeRow($0) }
+                    TextField("New label", text: $newLabel)
+                        .font(.system(size: 15))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .listRowBackground(Color.nmPanel)
+                } header: {
+                    SectionHeader("Labels")
+                }
+                if !systemLabels.isEmpty {
+                    Section {
+                        ForEach(systemLabels, id: \.self) { changeRow($0) }
+                    } header: {
+                        SectionHeader("System")
                     }
                 }
-                TextField("New label", text: $newLabel)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
             }
+            .listStyle(.plain)
+            .environment(\.defaultMinListHeaderHeight, 0)
+            .nmScreenBackground()
             .navigationTitle("Labels")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

@@ -115,6 +115,7 @@ struct SmartFolderEditorView: View {
                 }
             }
         }
+        .nmScreenBackground()
         .navigationTitle("Smart folders")
         .disabled(busy)
         .refreshable { await load() }

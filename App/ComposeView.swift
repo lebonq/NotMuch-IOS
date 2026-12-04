@@ -696,6 +696,7 @@ struct OutboxView: View {
             }
             .listStyle(.plain)
             .disabled(busy)
+            .nmScreenBackground()
             .navigationTitle("Drafts and outbox")
             .refreshable { await perform { try await load() } }
             .task { await perform { try await load() } }

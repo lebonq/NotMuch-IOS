@@ -134,6 +134,7 @@ struct ConversationReader: View {
         .sheet(item: $sourcePreview) { file in
             AttachmentPreview(file: file)
         }
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if let position, let total {

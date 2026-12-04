@@ -156,7 +156,7 @@ struct MailboxView: View {
         }
         .accessibilityLabel("Compose")
         .padding(.trailing, 20)
-        .padding(.bottom, 16)
+        .padding(.bottom, 40)
     }
 
     private var mailTab: some View {
@@ -204,6 +204,9 @@ struct MailboxView: View {
             }
         }
         .listStyle(.plain)
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListHeaderHeight, 0)
+        .nmScreenBackground()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openedMessage) { message in
@@ -273,7 +276,7 @@ struct MailboxView: View {
         }
         .sheet(isPresented: $showLabels) {
             if let labels {
-                LabelChangesView(labels: labels) { add, remove in
+                LabelChangesView(labels: labels, tagColors: tagColors) { add, remove in
                     let ids = selectedIDs
                     Task { await mutate(path: ["tags"], ids: ids, add: add, remove: remove) }
                 }
