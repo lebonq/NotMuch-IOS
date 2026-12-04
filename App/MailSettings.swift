@@ -56,7 +56,7 @@ struct MailSettings: View {
 
     var body: some View {
         Form {
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(Color.nmError) }
             Section { serverCard }
             Section("Appearance") {
                 Picker("Theme", selection: $theme) {
@@ -107,7 +107,6 @@ struct MailSettings: View {
                             }
                         }
                     }
-                    Button("Sync now") { Task { await startSync() } }.disabled(sync?.running == true)
                 }
             }
             Section("Mail organisation") {
@@ -138,8 +137,8 @@ struct MailSettings: View {
                         .font(.caption2)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.orange.opacity(0.2)))
-                        .foregroundStyle(.orange)
+                        .background(Capsule().fill(Color.nmWarnSoft))
+                        .foregroundStyle(Color.nmWarn)
                         .textCase(nil)
                 }
             }
@@ -189,13 +188,27 @@ struct MailSettings: View {
 
     private var serverCard: some View {
         HStack(spacing: 12) {
-            InitialsAvatar(name: hostName, size: 48)
+            InitialsAvatar(name: hostName, size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(hostName).font(.headline)
-                Text(isAdmin ? "Administrator" : "Signed in").font(.subheadline).foregroundStyle(.secondary)
+                Text(hostName).font(.system(size: 15, weight: .semibold, design: .monospaced))
+                Text(isAdmin ? "Administrator" : "Signed in")
+                    .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
                 if let syncSummary {
-                    Text(syncSummary).font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(sync?.error != nil ? Color.nmError : (sync?.running == true ? Color.nmWarn : Color.nmOK))
+                            .frame(width: 7, height: 7)
+                        Text(syncSummary).font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+                    }
                 }
+            }
+            Spacer()
+            if capabilities?.permissions.contains("sync") == true {
+                Button("Sync now") { Task { await startSync() } }
+                    .font(.system(size: 12, weight: .medium))
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(sync?.running == true)
             }
         }
         .padding(.vertical, 4)
@@ -204,12 +217,12 @@ struct MailSettings: View {
     private func settingsRow(_ title: String, _ subtitle: String, _ symbol: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color.nmMuted)
                 .frame(width: 28)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(.primary)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                Text(subtitle).font(.caption).foregroundStyle(Color.nmMuted)
             }
         }
         .accessibilityElement(children: .ignore)

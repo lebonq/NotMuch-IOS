@@ -406,7 +406,7 @@ struct OutboxView: View {
     @State private var cancellable: Set<String> = []
 
     var body: some View {
-        NavigationStack {
+        Group {
             List {
                 if let error { Text(error).foregroundStyle(.red) }
                 if busy { ProgressView() }

@@ -103,8 +103,8 @@ struct SmartFolderEditorView: View {
                 ForEach(folders) { folder in
                     Button { editing = folder } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(folder.name).foregroundStyle(.primary)
-                            Text(folder.query).font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary).lineLimit(2)
+                            Text(folder.name).font(.system(size: 15, weight: .medium)).foregroundStyle(Color.nmText)
+                            Text(folder.query).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.nmMuted).lineLimit(2)
                         }
                     }
                 }

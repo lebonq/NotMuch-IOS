@@ -53,7 +53,7 @@ final class ScreenshotTests: XCTestCase {
         case .inbox:
             break
         case .mailboxes:
-            app.buttons["Mailboxes"].tap()
+            app.buttons["Mailboxes and accounts"].tap()
             XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
         case .reader:
             row("Studio North", in: app).tap()
@@ -64,18 +64,25 @@ final class ScreenshotTests: XCTestCase {
             // In selection mode the row label starts with the selection icon, so match by containment.
             let rowButton = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio North")).firstMatch
             XCTAssertTrue(rowButton.waitForExistence(timeout: 5), "Row not found")
-            // Tap the selection circle at the leading edge; the row's centre would also work, but the circle is unambiguous.
-            rowButton.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
+            // The whole row is one button in selection mode; tapping its centre toggles the selection.
+            rowButton.tap()
             let selected = app.buttons["1 selected"]
             XCTAssertTrue(selected.waitForExistence(timeout: 5), "Row was not selected")
             selected.tap()
-            app.buttons["Labels"].tap()
-            XCTAssertTrue(app.navigationBars["Labels"].waitForExistence(timeout: 10))
+            // "1 selected" is a menu: its items appear as buttons once it opens.
+            let labelsItem = app.buttons["Labels"].firstMatch
+            XCTAssertTrue(labelsItem.waitForExistence(timeout: 5), "Labels item missing from the selection menu")
+            labelsItem.tap()
+            // The label sheet shows an Apply button and a "New label" field.
+            XCTAssertTrue(app.textFields["New label"].waitForExistence(timeout: 10), "Label sheet did not open")
         case .compose:
             app.buttons["Compose"].tap()
             XCTAssertTrue(app.textViews["Message body"].waitForExistence(timeout: 10))
         case .outbox:
-            app.tabBars.buttons["Outbox"].tap()
+            app.buttons["Mailboxes and accounts"].tap()
+            let outboxRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Drafts and outbox")).firstMatch
+            XCTAssertTrue(outboxRow.waitForExistence(timeout: 5), "Drafts and outbox row missing from the drawer")
+            outboxRow.tap()
             XCTAssertTrue(element("Minutes from Monday", in: app).waitForExistence(timeout: 10))
         case .settings:
             app.tabBars.buttons["Settings"].tap()

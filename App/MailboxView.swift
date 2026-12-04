@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum MailTab: Hashable {
-    case mail, outbox, settings
+    case mail, search, settings
 }
 
 struct MailboxView: View {
@@ -44,6 +44,11 @@ struct MailboxView: View {
     @State private var showOfflineCopies = false
     @State private var tab = MailTab.mail
     @State private var openedMessage: MailSummary?
+    @State private var showDrawer = false
+    @State private var showOutbox = false
+    @State private var outboxItems: [OutboxItem] = []
+
+    private var uncertainCount: Int { outboxItems.filter { $0.state == "uncertain" }.count }
 
     private var canCompose: Bool {
         guard let capabilities else { return false }
@@ -69,11 +74,9 @@ struct MailboxView: View {
             NavigationStack { mailTab }
                 .tabItem { Label("Mail", systemImage: "envelope") }
                 .tag(MailTab.mail)
-            if canCompose {
-                OutboxView(server: server, onEdit: { composer = $0 }, onSessionExpired: onSessionExpired)
-                    .tabItem { Label("Outbox", systemImage: "tray.and.arrow.up") }
-                    .tag(MailTab.outbox)
-            }
+            SearchView(server: server, tagColors: tagColors, onSessionExpired: onSessionExpired)
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                .tag(MailTab.search)
             NavigationStack {
                 MailSettings(
                     server: server, capabilities: capabilities, accounts: accounts,
@@ -118,7 +121,27 @@ struct MailboxView: View {
     private var subtitle: String {
         let place = scope.account ?? "All accounts"
         let count = rows.count
-        return "\(place) · \(count) \(count == 1 ? "message" : "messages")"
+        let unread = rows.filter { $0.unread }.count
+        let noun = scope.threaded ? (count == 1 ? "conversation" : "conversations") : (count == 1 ? "message" : "messages")
+        return "\(place) \u{25BE} \u{00B7} \(count) \(noun) \u{00B7} \(unread) unread"
+    }
+
+    private var syncText: String {
+        if liveWarning != nil { return "Live updates paused" }
+        return loading ? "Syncing\u{2026}" : "Ready"
+    }
+
+    private var rangeText: String? {
+        rows.isEmpty ? nil : "1\u{2013}\(rows.count)\(hasMore ? "+" : "")"
+    }
+
+    private var groups: [(title: String, items: [MailboxRow])] {
+        MailSections.group(rows, date: { MailStyle.parse($0.message.date) }, now: Date(), calendar: Calendar.current)
+    }
+
+    private var decisionText: String {
+        let n = uncertainCount
+        return "\(n) send\(n == 1 ? "" : "s") need\(n == 1 ? "s" : "") your decision"
     }
 
     private var composeButton: some View {
@@ -128,9 +151,8 @@ struct MailboxView: View {
             Image(systemName: "pencil")
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.white)
-                .frame(width: 56, height: 56)
-                .background(Color.accentColor, in: Circle())
-                .shadow(radius: 4, y: 2)
+                .frame(width: 52, height: 52)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
         }
         .accessibilityLabel("Compose")
         .padding(.trailing, 20)
@@ -140,6 +162,11 @@ struct MailboxView: View {
     private var mailTab: some View {
         List {
             searchField
+            if uncertainCount > 0 {
+                DecisionBanner(text: decisionText, action: "Review") { showOutbox = true }
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+            }
             if let error {
                 Text(error).foregroundStyle(.red)
                 Button("Retry") { Task { await load(reset: true) } }
@@ -159,36 +186,13 @@ struct MailboxView: View {
             if skipped > 0 {
                 Text("Unreadable messages: \(skipped)").foregroundStyle(.secondary)
             }
-            ForEach(rows) { row in
-                if selecting {
-                    Button {
-                        if !selection.insert(row.id).inserted { selection.remove(row.id) }
-                    } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: selection.contains(row.id) ? "checkmark.circle.fill" : "circle")
-                                .font(.title2)
-                                .foregroundStyle(selection.contains(row.id) ? Color.accentColor : Color.secondary)
-                                .frame(width: 36, height: 36)
-                            rowLabel(row, showAvatar: false)
-                        }
+            ForEach(groups, id: \.title) { group in
+                Section {
+                    ForEach(group.items) { row in
+                        mailRow(row)
                     }
-                    .disabled(mutating)
-                    .accessibilityAddTraits(selection.contains(row.id) ? .isSelected : [])
-                } else {
-                    Button {
-                        openedMessage = row.message
-                    } label: {
-                        rowLabel(row, showAvatar: true)
-                    }
-                    .buttonStyle(.plain)
-                    .swipeActions(allowsFullSwipe: false) {
-                        if canWrite, !scope.threaded {
-                            Button("Archive", systemImage: "archivebox") {
-                                Task { await apply(.archive, ids: [row.id]) }
-                            }
-                        }
-                    }
-                    .id(row.id)
+                } header: {
+                    SectionHeader(group.title)
                 }
             }
             if loading {
@@ -199,6 +203,7 @@ struct MailboxView: View {
                 ContentUnavailableView("No messages", systemImage: "tray")
             }
         }
+        .listStyle(.plain)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openedMessage) { message in
@@ -215,16 +220,28 @@ struct MailboxView: View {
                 },
                 onNext: neighbour(of: message, step: 1) == nil ? nil : {
                     openedMessage = neighbour(of: message, step: 1)
-                }
+                },
+                position: rows.firstIndex(where: { $0.id == message.id }).map { $0 + 1 },
+                total: rows.count
             )
             .id(message.id)
+        }
+        .navigationDestination(isPresented: $showOutbox) {
+            OutboxView(server: server, onEdit: { composer = $0 }, onSessionExpired: onSessionExpired)
         }
         .navigationDestination(isPresented: $showOfflineCopies) {
             OfflineCopiesView(server: server, tagColors: tagColors)
         }
 
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { scopeMenu }
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    showDrawer = true
+                } label: {
+                    Image(systemName: "line.3.horizontal")
+                }
+                .accessibilityLabel("Mailboxes and accounts")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 if selecting { selectionMenu } else { optionsMenu }
             }
@@ -236,8 +253,23 @@ struct MailboxView: View {
                 .accessibilityElement(children: .combine)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            StatusStrip(text: syncText, trailing: rangeText, ok: liveWarning == nil)
+        }
         .overlay(alignment: .bottomTrailing) {
             if canCompose, !selecting { composeButton }
+        }
+        .sheet(isPresented: $showDrawer) {
+            MailDrawer(
+                accounts: accounts, mailboxes: mailboxes, folders: folders,
+                selectedAccount: scope.account, currentQuery: scope.query,
+                canCompose: canCompose, reviewCount: uncertainCount, syncText: syncText,
+                onSelectAccount: { scope.account = $0 },
+                onChoose: { choose($0) },
+                onOutbox: { showOutbox = true },
+                onSettings: { tab = .settings }
+            )
+            .presentationDetents([.large])
         }
         .sheet(isPresented: $showLabels) {
             if let labels {
@@ -250,6 +282,10 @@ struct MailboxView: View {
         .refreshable {
             await loadCatalog()
             await load(reset: true, preservePages: true)
+        }
+        .onChange(of: revision) { _, _ in Task { await loadOutbox() } }
+        .onChange(of: showOutbox) { _, open in
+            if !open { Task { await loadOutbox() } }
         }
     }
 
@@ -281,29 +317,6 @@ struct MailboxView: View {
     private var title: String {
         if let box = (mailboxes + folders).first(where: { $0.query == scope.query }) { return box.name }
         return scope.query == "tag:inbox" ? "Inbox" : "Search"
-    }
-
-    private var scopeMenu: some View {
-        Menu("Mailboxes", systemImage: "tray.full") {
-            Picker("Account", selection: $scope.account) {
-                Text("All accounts").tag(nil as String?)
-                ForEach(accounts) { account in
-                    Text(account.name).tag(Optional(account.name))
-                }
-            }
-            Section("Mailboxes") {
-                ForEach(mailboxes) { box in
-                    Button(box.name) { choose(box) }
-                }
-            }
-            if !folders.isEmpty {
-                Section("Smart folders") {
-                    ForEach(folders) { box in
-                        Button(box.name) { choose(box) }
-                    }
-                }
-            }
-        }
     }
 
     private var optionsMenu: some View {
@@ -410,52 +423,61 @@ struct MailboxView: View {
         scope.query = box.query
     }
 
-    private func rowLabel(_ row: MailboxRow, showAvatar: Bool) -> some View {
+    @ViewBuilder private func mailRow(_ row: MailboxRow) -> some View {
         let message = row.message
         let sender = message.senderName.isEmpty ? message.sender : message.senderName
-        let chips = Array(MailStyle.userTags(message.tags).prefix(3))
-        let threadCount = row.count ?? 1
-        return HStack(alignment: .top, spacing: 12) {
-            if showAvatar {
-                InitialsAvatar(name: sender, size: 36)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    if row.unread {
-                        Circle().fill(Color.accentColor).frame(width: 8, height: 8)
-                            .accessibilityHidden(true)
-                    }
-                    Text(sender)
-                        .font(.subheadline)
-                        .fontWeight(row.unread ? .semibold : .regular)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(MailStyle.listDate(message.date))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Text(message.subject.isEmpty ? "(No subject)" : message.subject)
-                    .font(.subheadline)
-                    .foregroundStyle(row.unread ? Color.primary : Color.secondary)
-                    .lineLimit(1)
-                if !chips.isEmpty || threadCount > 1 {
-                    HStack(spacing: 5) {
-                        ForEach(chips, id: \.self) { tag in
-                            TagBadge(name: tag, override: tagColors[tag])
-                        }
-                        Spacer(minLength: 4)
-                        if threadCount > 1 {
-                            Text("\(threadCount)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("\(threadCount) messages")
-                        }
-                    }
+        let count = row.count ?? 1
+        let card = MailRow(
+            sender: sender,
+            date: MailStyle.listDate(message.date),
+            subject: message.subject.isEmpty ? "(No subject)" : message.subject,
+            unread: row.unread,
+            thread: count > 1 ? "\(count)" : nil,
+            labels: message.tags,
+            tagColors: tagColors
+        )
+        if selecting {
+            Button {
+                if !selection.insert(row.id).inserted { selection.remove(row.id) }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: selection.contains(row.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(selection.contains(row.id) ? Color.accentColor : Color.secondary)
+                        .frame(width: 36, height: 36)
+                    card
                 }
             }
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets())
+            .disabled(mutating)
+            .accessibilityAddTraits(selection.contains(row.id) ? .isSelected : [])
+        } else {
+            Button {
+                openedMessage = row.message
+            } label: {
+                card
+            }
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets())
+            .swipeActions(allowsFullSwipe: false) {
+                if canWrite, !scope.threaded {
+                    Button("Archive", systemImage: "archivebox") {
+                        Task { await apply(.archive, ids: [row.id]) }
+                    }
+                }
+            }
+            .id(row.id)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+    }
+
+    @MainActor private func loadOutbox() async {
+        guard canCompose else {
+            outboxItems = []
+            return
+        }
+        let fetched: [OutboxItem]? = try? await server.get(["outbox"])
+        if let fetched { outboxItems = fetched }
     }
 
     @MainActor private func loadCatalog() async {
@@ -478,6 +500,7 @@ struct MailboxView: View {
             mailboxes = newMailboxes
             tagColors = newColors
             readerPreferences = newPreferences.reader
+            await loadOutbox()
             if available.features.contains("smart_folders") {
                 let saved: SmartFolders = try await server.get(["smart-folders"])
                 folders = saved.folders
