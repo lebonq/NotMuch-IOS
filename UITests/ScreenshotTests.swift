@@ -62,7 +62,10 @@ final class ScreenshotTests: XCTestCase {
             app.buttons["Mail options"].tap()
             app.buttons["Select messages"].tap()
             // In selection mode the row label starts with the selection icon, so match by containment.
-            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio North")).firstMatch.tap()
+            let rowButton = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio North")).firstMatch
+            XCTAssertTrue(rowButton.waitForExistence(timeout: 5), "Row not found")
+            // Tap the selection circle at the leading edge; the badge scroller swallows centre taps.
+            rowButton.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
             let selected = app.buttons["1 selected"]
             XCTAssertTrue(selected.waitForExistence(timeout: 5), "Row was not selected")
             selected.tap()
@@ -87,11 +90,14 @@ final class ScreenshotTests: XCTestCase {
             try openMessageAction("Move to folder…", in: app)
             let copy = app.switches.firstMatch
             XCTAssertTrue(copy.waitForExistence(timeout: 10), "Copies did not load")
-            copy.tap()
+            // A centre tap on the row does not flip a SwiftUI toggle; tap the knob.
+            copy.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
             let folder = row("Personal / Projects", in: app)
             XCTAssertTrue(folder.waitForExistence(timeout: 10), "Folders did not load")
             folder.tap()
-            XCTAssertTrue(app.buttons["Preview"].isEnabled, "Preview should be enabled")
+            let preview = app.buttons["Preview"]
+            let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: preview)
+            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, "Preview should be enabled")
         case .labelManager:
             try openSettingsLink("Labels", in: app)
             XCTAssertTrue(app.navigationBars["Labels"].waitForExistence(timeout: 10))

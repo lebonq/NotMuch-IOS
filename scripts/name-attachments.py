@@ -15,7 +15,7 @@ for test in json.loads((source / "manifest.json").read_text()):
         # Suggested names look like "light-inbox_0_<UUID>.png".
         name = attachment["suggestedHumanReadableName"].split("_")[0]
         # Skip XCTest's own failure attachments (UI hierarchy, recordings…).
-        if not re.fullmatch(r"(light|dark)-[a-z]+", name):
+        if not re.fullmatch(r"(light|dark)-[A-Za-z]+", name):
             continue
         shutil.copy(source / attachment["exportedFileName"], target / f"{name}.png")
         print(name)
