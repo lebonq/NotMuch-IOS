@@ -159,13 +159,32 @@ struct AccountsManager: View {
 
     var body: some View {
         List {
-            if let error { Text(error).foregroundStyle(.red) }
-            if !isAdmin {
-                Text("Only server administrators can create, change or remove accounts. You can view them here.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
             Section {
-                if loaded && accounts.isEmpty { Text("No accounts configured.").foregroundStyle(.secondary) }
+                HStack(spacing: 8) {
+                    Text("Accounts").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.nmText)
+                    if isAdmin {
+                        Text("Admin")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.nmAccentSoft, in: Capsule())
+                    }
+                    Spacer(minLength: 0)
+                }
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                if let error { Text(error).foregroundStyle(Color.nmError) }
+                if !isAdmin {
+                    Text("Only server administrators can create, change or remove accounts. You can view them here.")
+                        .font(.footnote).foregroundStyle(Color.nmMuted)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                }
+                if loaded && accounts.isEmpty {
+                    Text("No accounts configured.").foregroundStyle(Color.nmMuted)
+                        .listRowBackground(Color.clear)
+                }
                 ForEach(accounts) { account in
                     NavigationLink {
                         AccountDetailView(
@@ -175,20 +194,28 @@ struct AccountsManager: View {
                     } label: {
                         AccountRow(account: account, entry: statistics?.accounts[account.name])
                     }
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
                 }
                 if isAdmin {
                     Button { creating = true } label: {
                         Label("New account", systemImage: "plus")
+                            .font(.system(size: 15, weight: .semibold))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .disabled(listVersion == nil)
                     .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 }
             } footer: {
-                Text("Accounts are identities and filters over one shared mailbox database. Removing one never deletes mail.")
+                Text("One shared mailbox database \u{00B7} removing an account never deletes mail")
+                    .font(.system(size: 12)).foregroundStyle(Color.nmFaint)
             }
         }
+        .listStyle(.plain)
         .navigationTitle("Accounts")
         .toolbar {
             if isAdmin {
@@ -251,48 +278,50 @@ private struct AccountRow: View {
     let account: ManagedAccount
     let entry: AccountStatisticsReport.Entry?
 
-    private func badge(_ text: String, _ symbol: String) -> some View {
-        Label(text, systemImage: symbol)
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
+    private func badge(_ text: String, ok: Bool) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(ok ? Color.nmOK : Color.nmWarn)
+            .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(Color.secondary.opacity(0.15), in: Capsule())
+            .background((ok ? Color.nmOK : Color.nmWarn).opacity(0.15), in: Capsule())
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            InitialsAvatar(name: account.displayName ?? account.name, size: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(account.name).font(.headline).foregroundStyle(.primary)
+        HStack(alignment: .top, spacing: 10) {
+            InitialsAvatar(name: account.displayName ?? account.name, size: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(account.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.nmText)
                 if let email = account.email, !email.isEmpty {
-                    Text(email).font(.subheadline).foregroundStyle(.secondary)
+                    Text(email).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.nmSecondary)
                 }
                 Text(account.filterDescription.isEmpty ? "No filter" : account.filterDescription)
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.nmMuted)
                 if let counts = entry?.counts {
-                    Text("\(counts.total) messages, \(counts.unread) unread")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text("\(counts.total) messages \u{00B7} \(counts.unread) unread")
+                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
                 } else if let failure = entry?.error {
-                    Text(failure).font(.caption).foregroundStyle(.orange)
+                    Text(failure).font(.system(size: 12)).foregroundStyle(Color.nmWarn)
                 }
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     if account.sendingProfile != nil {
-                        badge(account.sendingAvailable ? "Sending" : "Sending unavailable", "paperplane")
+                        badge(account.sendingAvailable ? "Sending OK" : "Sending unavailable", ok: account.sendingAvailable)
                     }
                     if account.syncProfile != nil {
-                        badge(account.syncAvailable ? "Sync" : "Sync unavailable", "arrow.triangle.2.circlepath")
+                        badge(account.syncAvailable ? "Sync OK" : "Sync unavailable", ok: account.syncAvailable)
                     }
-                    if account.offline { badge("Offline", "icloud.slash") }
+                    if account.offline { badge("Offline", ok: false) }
+                }
+                if let profile = account.sendingProfile, !profile.isEmpty {
+                    Text("Sends as \(account.displayName ?? profile)")
+                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
                 }
             }
             Spacer(minLength: 0)
-            if let unread = entry?.counts?.unread, unread > 0 {
-                Text("\(unread)")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-            }
         }
+        .padding(12)
+        .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine, lineWidth: 1))
     }
 }
 

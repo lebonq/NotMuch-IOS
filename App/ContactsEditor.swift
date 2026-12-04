@@ -219,15 +219,27 @@ struct ContactsEditor: View {
                         }
                     } footer: { Text("Changes are saved together as one complete book.") }
                 }
-                if !book.groups.isEmpty { Section { groupChips(book).listRowInsets(EdgeInsets()) } }
+                Section {
+                    TextField("Search contacts", text: $filter)
+                        .font(.system(size: 14, design: .monospaced))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 10)
+                        .frame(height: 36)
+                        .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
+                        .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
+                        .listRowBackground(Color.clear)
+                }
+                if !book.groups.isEmpty {
+                    Section { groupChips(book).listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
+                }
                 peopleSection(book)
                 groupsSection(book)
-                if canEdit { Section("Import and export") { transferRows } }
-                else { Section("Export") { transferRows } }
+                Section { transferRows.listRowBackground(Color.clear) }
             } else if error == nil { ProgressView() }
         }
         .navigationTitle("Contacts")
-        .searchable(text: $filter)
+        .listStyle(.plain)
         .toolbar {
             if canEdit && book != nil {
                 ToolbarItem(placement: .primaryAction) {
@@ -256,15 +268,29 @@ struct ContactsEditor: View {
     }
 
     @ViewBuilder private var transferRows: some View {
-        if canEdit {
-            Button("Import contacts") {
-                if dirty { error = "Save or discard your changes before importing." }
-                else { showImport = true }
+        HStack(spacing: 14) {
+            if canEdit {
+                Button("Import") {
+                    if dirty { error = "Save or discard your changes before importing." }
+                    else { showImport = true }
+                }
+                .buttonStyle(.borderless)
             }
+            Button("Export vCard") { Task { await export("vcard") } }
+                .buttonStyle(.borderless)
+            Button("Export TOML") { Task { await export("toml") } }
+                .buttonStyle(.borderless)
+            Spacer(minLength: 0)
         }
-        Button("Export vCard") { Task { await export("vcard") } }
-        Button("Export TOML") { Task { await export("toml") } }
-        if let exportURL { ShareLink(item: exportURL) { Label("Share \(exportURL.lastPathComponent)", systemImage: "square.and.arrow.up") } }
+        .font(.system(size: 13))
+        if let exportURL { ShareLink(item: exportURL) { Label("Share \(exportURL.lastPathComponent)", systemImage: "square.and.arrow.up").font(.system(size: 13)) } }
+    }
+
+    private func firstLetter(_ entry: ContactBook.Entry) -> String {
+        let text = (entry.name.isEmpty ? entry.email : entry.name).trimmingCharacters(in: .whitespaces)
+        guard let first = text.first else { return "#" }
+        let upper = String(first).uppercased()
+        return (upper.first?.isLetter == true) ? upper : "#"
     }
 
     private func peopleSection(_ book: ContactBook) -> some View {
@@ -276,44 +302,64 @@ struct ContactsEditor: View {
                 visible.append(EntryRow(id: position, entry: entry))
             }
         }
-        return Section("People (\(book.entries.count))") {
-            ForEach(visible) { item in
-                let entry = item.entry
-                Button {
-                    if canEdit { entryTarget = EntryTarget(index: item.id, entry: entry) }
-                } label: {
-                    HStack(spacing: 12) {
-                        InitialsAvatar(name: entry.name.isEmpty ? entry.email : entry.name, size: 40)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.name.isEmpty ? entry.email : entry.name).foregroundStyle(.primary)
-                            if !entry.name.isEmpty {
-                                Text(entry.email).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            ForEach(entry.additionalEmails ?? [], id: \.self) {
-                                Text($0).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            let memberships = groupNames(of: entry, in: book)
-                            if !memberships.isEmpty {
-                                HStack(spacing: 4) {
-                                    ForEach(memberships, id: \.self) { name in
-                                        Text(name)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Color.secondary.opacity(0.15), in: Capsule())
-                                    }
-                                }
-                            }
-                        }
+        visible.sort { left, right in
+            let l = left.entry.name.isEmpty ? left.entry.email : left.entry.name
+            let r = right.entry.name.isEmpty ? right.entry.email : right.entry.name
+            return l.localizedCaseInsensitiveCompare(r) == .orderedAscending
+        }
+        var letters: [String] = []
+        for item in visible {
+            let key = firstLetter(item.entry)
+            if !letters.contains(key) { letters.append(key) }
+        }
+        return ForEach(letters, id: \.self) { key in
+            Section {
+                ForEach(visible.filter { firstLetter($0.entry) == key }) { item in
+                    contactRow(item, book: book)
+                }
+            } header: { SectionHeader(key) }
+        }
+    }
+
+    private func contactRow(_ item: EntryRow, book: ContactBook) -> some View {
+        let entry = item.entry
+        let memberships = groupNames(of: entry, in: book)
+        return Button {
+            if canEdit { entryTarget = EntryTarget(index: item.id, entry: entry) }
+        } label: {
+            HStack(spacing: 10) {
+                InitialsAvatar(name: entry.name.isEmpty ? entry.email : entry.name, size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.name.isEmpty ? entry.email : entry.name)
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color.nmText)
+                        .lineLimit(1)
+                    if !entry.name.isEmpty {
+                        Text(entry.email)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(Color.nmMuted)
+                            .lineLimit(1)
                     }
                 }
-                .buttonStyle(.plain)
-                .swipeActions {
-                    if canEdit {
-                        Button("Delete", role: .destructive) { self.book?.entries.remove(at: item.id) }
-                    }
+                Spacer(minLength: 4)
+                if let first = memberships.first {
+                    Text(memberships.count > 1 ? "\(first) +\(memberships.count - 1)" : first)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.nmSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.nmRaised, in: Capsule())
                 }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.nmFaint)
+            }
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(.plain)
+        .swipeActions {
+            if canEdit {
+                Button("Delete", role: .destructive) { self.book?.entries.remove(at: item.id) }
             }
         }
     }
@@ -340,11 +386,11 @@ struct ContactsEditor: View {
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.subheadline)
-                .foregroundStyle(selected ? Color.white : Color.primary)
+                .font(.system(size: 13))
+                .foregroundStyle(selected ? Color.white : Color.nmSecondary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(selected ? Color.accentColor : Color.secondary.opacity(0.15), in: Capsule())
+                .background(selected ? Color.accentColor : Color.nmRaised, in: Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -353,7 +399,7 @@ struct ContactsEditor: View {
         let names = book.groups.keys.sorted().filter {
             filter.isEmpty || $0.localizedCaseInsensitiveContains(filter)
         }
-        return Section("Groups (\(book.groups.count))") {
+        return Section {
             ForEach(names, id: \.self) { name in
                 Button {
                     if canEdit { groupTarget = GroupTarget(name: name, members: book.groups[name] ?? []) }
@@ -367,7 +413,7 @@ struct ContactsEditor: View {
                     if canEdit { Button("Delete", role: .destructive) { self.book?.groups[name] = nil } }
                 }
             }
-        }
+        } header: { SectionHeader("Groups (\(book.groups.count))") }
     }
 
     private func conflictSection(_ server: ContactBook) -> some View {

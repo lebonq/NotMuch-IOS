@@ -13,7 +13,9 @@ enum UIFixtureMode {
     static let server = MailServer(origin: URL(string: "https://fixtures.invalid")!, token: String(repeating: "f", count: 64))
 
     fileprivate static let document: [String: Any]? = {
-        guard let text = ProcessInfo.processInfo.environment[environmentKey] else { return nil }
+        // NOTMUCH_UI_CONNECT=1 turns fixture mode off so the first-connection screen shows.
+        guard ProcessInfo.processInfo.environment["NOTMUCH_UI_CONNECT"] != "1",
+              let text = ProcessInfo.processInfo.environment[environmentKey] else { return nil }
         return try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
     }()
 

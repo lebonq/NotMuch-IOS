@@ -18,12 +18,12 @@ struct OfflineSettingsView: View {
 
     var body: some View {
         Form {
-            if let error { Text(error).foregroundStyle(.red) }
-            Section("Storage") {
-                Text(ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .file))
-                Text("\(usage.count) conversations saved").foregroundStyle(.secondary)
-            }
-            Section("Window") {
+            if let error { Text(error).foregroundStyle(Color.nmError).listRowBackground(Color.nmPanel) }
+            Section {
+                storageBlock
+            } header: { SectionHeader("Storage") }
+            .listRowBackground(Color.nmPanel)
+            Section {
                 Picker("Window", selection: choice) {
                     Text("Recent 50").tag(Choice.recent)
                     Text("1 week").tag(Choice.week)
@@ -37,45 +37,56 @@ struct OfflineSettingsView: View {
                     DatePicker("To", selection: $to, displayedComponents: .date)
                 }
                 if let query = policy.query(now: Date()) {
-                    Text(rangeText).font(.footnote).foregroundStyle(.secondary)
-                    Text(query).font(.footnote.monospaced()).foregroundStyle(.secondary)
+                    Text(rangeText).font(.footnote).foregroundStyle(Color.nmMuted)
+                    Text(query).font(.footnote.monospaced()).foregroundStyle(Color.nmMuted)
                 } else {
                     Text("Keeps the 50 conversations you opened most recently.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(Color.nmMuted)
                 }
-            }
+            } header: { SectionHeader("Keep on this iPhone") }
+            .listRowBackground(Color.nmPanel)
             Section {
                 Toggle("Include attachments", isOn: $policy.includeAttachments).disabled(true)
+                Text("Coming soon").font(.footnote).foregroundStyle(Color.nmMuted)
                 Picker("Storage limit", selection: $policy.limitMB) {
                     ForEach(OfflinePolicy.limitChoices, id: \.self) { value in
                         Text(value >= 1000 ? "\(value / 1000) GB" : "\(value) MB").tag(value)
                     }
                 }
                 .disabled(policy.window == .recent)
-            } footer: {
-                Text("Attachments: coming soon")
-            }
-            Section("Download") {
+            } header: { SectionHeader("Options") }
+            .listRowBackground(Color.nmPanel)
+            Section {
+                HStack(spacing: 8) {
+                    Circle().fill(statusColor).frame(width: 8, height: 8)
+                    Text(statusText).font(.footnote).foregroundStyle(Color.nmSecondary)
+                }
                 if downloader.running {
                     ProgressView(value: Double(downloader.done), total: Double(max(downloader.total, 1)))
-                    Text("\(downloader.done) of \(downloader.total)").font(.footnote).foregroundStyle(.secondary)
                     Button("Cancel") { downloader.cancel() }
+                        .buttonStyle(.bordered)
                 } else {
                     Button("Download now") {
                         downloader.start(server: server, policy: policy, pageSize: pageSize, onSessionExpired: onSessionExpired)
                     }
+                    .buttonStyle(.borderedProminent)
                     .disabled(policy.window == .recent)
                 }
-                if let failure = downloader.error { Text(failure).foregroundStyle(.red) }
-                if let note = downloader.message { Text(note).foregroundStyle(.secondary) }
-            }
-            Section {
+                if let note = downloader.message {
+                    Text(note).font(.footnote).foregroundStyle(Color.nmMuted)
+                }
+                Button("Clear offline mail", role: .destructive) { confirmClear = true }
+                    .buttonStyle(.bordered)
                 NavigationLink("Saved conversations") {
                     OfflineCopiesView(server: server, tagColors: tagColors)
                 }
-                Button("Clear offline mail", role: .destructive) { confirmClear = true }
+                Text("Only this iPhone. The server keeps every message.")
+                    .font(.footnote).foregroundStyle(Color.nmMuted)
             }
+            .listRowBackground(Color.nmPanel)
         }
+        .scrollContentBackground(.hidden)
+        .background(Color.nmBackground)
         .navigationTitle("Offline mail")
         .task {
             policy = OfflinePolicy.load(origin: server.origin)
@@ -103,6 +114,53 @@ struct OfflineSettingsView: View {
                     } catch { self.error = error.localizedDescription }
                 }
             }
+        }
+    }
+
+    private var statusText: String {
+        if downloader.running { return "Downloading \(downloader.done) of \(downloader.total)" }
+        if let failure = downloader.error { return failure }
+        return "Up to date"
+    }
+
+    private var statusColor: Color {
+        if downloader.running { return Color.nmWarn }
+        if downloader.error != nil { return Color.nmError }
+        return Color.nmOK
+    }
+
+    private var storageBlock: some View {
+        let limitBytes = Double(max(policy.maxBytes, 1))
+        let fraction = min(1.0, max(0.0, Double(usage.bytes) / limitBytes))
+        let limitText = ByteCountFormatter.string(fromByteCount: Int64(limitBytes), countStyle: .file)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .file))
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundStyle(Color.nmText)
+                Text("of \(limitText) limit").font(.footnote).foregroundStyle(Color.nmMuted)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 5).fill(Color.nmRaised)
+                    RoundedRectangle(cornerRadius: 5).fill(Color.accentColor)
+                        .frame(width: geo.size.width * CGFloat(fraction))
+                }
+            }
+            .frame(height: 10)
+            HStack(spacing: 14) {
+                legend(Color.accentColor, "Messages")
+                legend(Color.nmRaised, "Free")
+            }
+            Text("\(usage.count) conversations").font(.footnote).foregroundStyle(Color.nmMuted)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func legend(_ color: Color, _ label: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(label).font(.caption).foregroundStyle(Color.nmSecondary)
         }
     }
 

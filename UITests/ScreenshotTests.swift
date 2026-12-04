@@ -7,6 +7,7 @@ final class ScreenshotTests: XCTestCase {
     private enum Screen: String, CaseIterable {
         case inbox, mailboxes, reader, labels, compose, outbox, settings
         case details, move, labelManager, smartFolders, contacts, accounts, movesReview
+        case search, drawer, draftsOutbox, labelPicker, offline, connect
     }
 
     override func setUp() {
@@ -29,6 +30,12 @@ final class ScreenshotTests: XCTestCase {
     func testContacts() throws { try captureBothThemes(.contacts) }
     func testAccounts() throws { try captureBothThemes(.accounts) }
     func testMovesReview() throws { try captureBothThemes(.movesReview) }
+    func testSearch() throws { try captureBothThemes(.search) }
+    func testDrawer() throws { try captureBothThemes(.drawer) }
+    func testDraftsOutbox() throws { try captureBothThemes(.draftsOutbox) }
+    func testLabelPicker() throws { try captureBothThemes(.labelPicker) }
+    func testOffline() throws { try captureBothThemes(.offline) }
+    func testConnect() throws { try captureBothThemes(.connect) }
 
     private func captureBothThemes(_ screen: Screen) throws {
         let fixtures = try fixtureText()
@@ -37,10 +44,15 @@ final class ScreenshotTests: XCTestCase {
                 try XCTContext.runActivity(named: "\(theme)-\(screen.rawValue)") { _ in
                     let app = XCUIApplication()
                     app.launchEnvironment["NOTMUCH_UI_FIXTURES"] = fixtures
+                    if screen == .connect { app.launchEnvironment["NOTMUCH_UI_CONNECT"] = "1" }
                     app.launchArguments += ["-mail-appearance", theme]
                     app.launch()
                     defer { app.terminate() }
-                    XCTAssertTrue(element("Studio North", in: app).waitForExistence(timeout: 15), "Inbox did not load")
+                    if screen == .connect {
+                        XCTAssertTrue(app.buttons["Pair and show mail"].waitForExistence(timeout: 15), "Connect screen did not show")
+                    } else {
+                        XCTAssertTrue(element("Studio North", in: app).waitForExistence(timeout: 15), "Inbox did not load")
+                    }
                     try open(screen, in: app)
                     capture("\(theme)-\(screen.rawValue)")
                 }
@@ -78,6 +90,30 @@ final class ScreenshotTests: XCTestCase {
         case .compose:
             app.buttons["Compose"].tap()
             XCTAssertTrue(app.textViews["Message body"].waitForExistence(timeout: 10))
+        case .connect:
+            XCTAssertTrue(app.textFields["Server address"].waitForExistence(timeout: 5))
+        case .search:
+            app.tabBars.buttons["Search"].tap()
+            let field = app.textFields["Notmuch query"]
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "Query field missing")
+            field.tap()
+            field.typeText("tag:project\n")
+            XCTAssertTrue(element("Studio North", in: app).waitForExistence(timeout: 10), "No search result")
+        case .drawer:
+            app.buttons["Mailboxes and accounts"].tap()
+            XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
+        case .draftsOutbox:
+            try open(.outbox, in: app)
+        case .labelPicker:
+            row("Studio North", in: app).tap()
+            XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
+            let labels = app.buttons["Labels"].firstMatch
+            XCTAssertTrue(labels.waitForExistence(timeout: 10), "Labels bottom bar button missing")
+            labels.tap()
+            XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10), "Label sheet did not open")
+        case .offline:
+            try openSettingsLink("Offline mail", in: app)
+            XCTAssertTrue(app.navigationBars["Offline mail"].waitForExistence(timeout: 10))
         case .outbox:
             app.buttons["Mailboxes and accounts"].tap()
             let outboxRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Drafts and outbox")).firstMatch
