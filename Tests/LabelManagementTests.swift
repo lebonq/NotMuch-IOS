@@ -115,7 +115,7 @@ final class LabelManagementTests: XCTestCase {
         let parts = try XCTUnwrap(LabelHex.components("#46a758"))
         XCTAssertEqual(LabelHex.string(red: parts.red, green: parts.green, blue: parts.blue), "#46a758")
         XCTAssertEqual(LabelHex.string(red: 0, green: 0, blue: 0), "#000000")
-        XCTAssertEqual(LabelHex.string(red: 1.2, green: 1, blue: -1), "#ff0000")
+        XCTAssertEqual(LabelHex.string(red: 1.2, green: 0, blue: -1), "#ff0000")
     }
 
     func testCountQueriesQuoteTagNames() {
