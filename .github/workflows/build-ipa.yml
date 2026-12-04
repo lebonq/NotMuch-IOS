@@ -1,0 +1,20 @@
+name: Build iPhone IPA
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: bash scripts/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NotMuchRustIOS-unsigned
+          path: dist/NotMuchRustIOS-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

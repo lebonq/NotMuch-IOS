@@ -1,0 +1,23 @@
+name: NotMuchRustIOS
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  NotMuchRustIOS:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.notmuchrust.ios
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: NotMuch Rust
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  NotMuchRustIOS:
+    build:
+      targets:
+        NotMuchRustIOS: all
