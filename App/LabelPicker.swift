@@ -102,10 +102,9 @@ struct LabelPicker: View {
                 .font(.system(size: 15, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .padding(10)
-                .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 8))
+                .nmField()
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.vertical, 8)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if canCreate {

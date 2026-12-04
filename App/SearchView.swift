@@ -106,7 +106,7 @@ struct SearchView: View {
             List {
                 searchField
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 4, trailing: 14))
+                    .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 2, trailing: 14))
                     .listRowBackground(Color.nmBackground)
                 ChipFlow {
                     ForEach(Self.operators, id: \.self) { op in
@@ -118,13 +118,14 @@ struct SearchView: View {
                                 .foregroundStyle(Color.nmSecondary)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
+                                .background(Color.nmRaised, in: Capsule())
                                 .overlay(Capsule().stroke(Color.nmLine, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+                .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
                 .listRowBackground(Color.nmBackground)
                 if let error {
                     Text(error).foregroundStyle(.red)
@@ -191,10 +192,7 @@ struct SearchView: View {
                 .accessibilityLabel("Clear query")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine, lineWidth: 1))
+        .nmField()
     }
 
     @ViewBuilder private var resultsSection: some View {
@@ -209,9 +207,11 @@ struct SearchView: View {
             } label: {
                 Text("Save as folder")
                     .font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.nmLine, lineWidth: 1))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
             }
             .buttonStyle(.plain)
         }

@@ -45,6 +45,7 @@ struct MailboxView: View {
     @State private var tab = MailTab.mail
     @State private var openedMessage: MailSummary?
     @State private var showDrawer = false
+    @State private var lastSync: Date?
     @State private var showOutbox = false
     @State private var outboxItems: [OutboxItem] = []
 
@@ -72,6 +73,8 @@ struct MailboxView: View {
     var body: some View {
         TabView(selection: $tab) {
             NavigationStack { mailTab }
+                .overlay { drawerOverlay }
+                .overlay(alignment: .leading) { edgeStrip }
                 .tabItem { Label("Mail", systemImage: "envelope") }
                 .tag(MailTab.mail)
             SearchView(server: server, tagColors: tagColors, onSessionExpired: onSessionExpired)
@@ -126,13 +129,69 @@ struct MailboxView: View {
         return "\(place) \u{25BE} \u{00B7} \(count) \(noun) \u{00B7} \(unread) unread"
     }
 
-    private var syncText: String {
-        if liveWarning != nil { return "Live updates paused" }
-        return loading ? "Syncing\u{2026}" : "Ready"
+    private var syncState: (text: String, ok: Bool) {
+        if let error { return (error, false) }
+        if liveWarning != nil { return ("offline", false) }
+        if loading { return ("syncing\u{2026}", true) }
+        if let lastSync { return ("synced " + lastSync.formatted(date: .omitted, time: .shortened), true) }
+        return ("ready", true)
     }
 
-    private var rangeText: String? {
-        rows.isEmpty ? nil : "1\u{2013}\(rows.count)\(hasMore ? "+" : "")"
+    private var headerSubtitle: Text {
+        let state = syncState
+        return Text(subtitle + " \u{00B7} ").foregroundColor(Color.secondary)
+            + Text(state.text).foregroundColor(state.ok ? Color.secondary : Color.nmError)
+    }
+
+    private var syncText: String { syncState.text }
+
+    private var drawerWidth: CGFloat { min(340, UIScreen.main.bounds.width * 0.82) }
+
+    private var drawerOverlay: some View {
+        ZStack(alignment: .leading) {
+            Color.black.opacity(showDrawer ? 0.4 : 0)
+                .ignoresSafeArea()
+                .allowsHitTesting(showDrawer)
+                .onTapGesture { showDrawer = false }
+            MailDrawer(
+                accounts: accounts, mailboxes: mailboxes, folders: folders,
+                selectedAccount: scope.account, currentQuery: scope.query,
+                canCompose: canCompose, reviewCount: uncertainCount, syncText: syncText,
+                onSelectAccount: { scope.account = $0 },
+                onChoose: { choose($0) },
+                onOutbox: { showOutbox = true },
+                onSettings: { tab = .settings },
+                onClose: { showDrawer = false }
+            )
+            .frame(width: drawerWidth)
+            .frame(maxHeight: .infinity)
+            .background(Color.nmBackground)
+            .shadow(color: .black.opacity(0.25), radius: 8)
+            .offset(x: showDrawer ? 0 : -(drawerWidth + 20))
+            .allowsHitTesting(showDrawer)
+            .accessibilityHidden(!showDrawer)
+            .gesture(
+                DragGesture(minimumDistance: 20).onEnded { value in
+                    if value.translation.width < -40 { showDrawer = false }
+                }
+            )
+        }
+        .animation(.snappy, value: showDrawer)
+    }
+
+    /// Leading strip that opens the drawer; only on the inbox root so pushed screens keep the back swipe.
+    @ViewBuilder private var edgeStrip: some View {
+        if !showDrawer, openedMessage == nil, !showOutbox, !showOfflineCopies {
+            Color.clear
+                .frame(width: 20)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 10).onEnded { value in
+                        if value.translation.width > 40 { showDrawer = true }
+                    }
+                )
+        }
     }
 
     private var groups: [(title: String, items: [MailboxRow])] {
@@ -156,7 +215,7 @@ struct MailboxView: View {
         }
         .accessibilityLabel("Compose")
         .padding(.trailing, 20)
-        .padding(.bottom, 40)
+        .padding(.bottom, 72)
     }
 
     private var mailTab: some View {
@@ -254,28 +313,13 @@ struct MailboxView: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text(title).font(.headline)
-                    Text(subtitle).font(.caption2).foregroundStyle(.secondary)
+                    headerSubtitle.font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .accessibilityElement(children: .combine)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            StatusStrip(text: syncText, trailing: rangeText, ok: liveWarning == nil)
-        }
         .overlay(alignment: .bottomTrailing) {
             if canCompose, !selecting { composeButton }
-        }
-        .sheet(isPresented: $showDrawer) {
-            MailDrawer(
-                accounts: accounts, mailboxes: mailboxes, folders: folders,
-                selectedAccount: scope.account, currentQuery: scope.query,
-                canCompose: canCompose, reviewCount: uncertainCount, syncText: syncText,
-                onSelectAccount: { scope.account = $0 },
-                onChoose: { choose($0) },
-                onOutbox: { showOutbox = true },
-                onSettings: { tab = .settings }
-            )
-            .presentationDetents([.large])
         }
         .sheet(isPresented: $showLabels) {
             if let labels {
@@ -288,6 +332,9 @@ struct MailboxView: View {
         .refreshable {
             await loadCatalog()
             await load(reset: true, preservePages: true)
+        }
+        .onChange(of: showLabels) { _, open in
+            if !open, !selecting { selection = [] }
         }
         .onChange(of: revision) { _, _ in Task { await loadOutbox() } }
         .onChange(of: showOutbox) { _, open in
@@ -317,6 +364,11 @@ struct MailboxView: View {
                     .buttonStyle(.borderless)
             }
         }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine, lineWidth: 1))
+        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.nmBackground)
     }
@@ -474,7 +526,53 @@ struct MailboxView: View {
                     }
                 }
             }
+            .contextMenu {
+                rowMenu(row)
+            } preview: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(sender).font(.headline)
+                    Text(message.subject.isEmpty ? "(No subject)" : message.subject).font(.subheadline)
+                }
+                .padding()
+                .frame(width: 300, alignment: .leading)
+            }
             .id(row.id)
+        }
+    }
+
+    @ViewBuilder private func rowMenu(_ row: MailboxRow) -> some View {
+        if canCompose {
+            Button("Reply", systemImage: "arrowshape.turn.up.left") {
+                composer = ComposeTarget(mode: "reply", messageID: row.message.id, account: scope.account)
+            }
+            Button("Forward", systemImage: "arrowshape.turn.up.right") {
+                composer = ComposeTarget(mode: "forward", messageID: row.message.id, account: scope.account)
+            }
+        }
+        if canWrite, !scope.threaded {
+            Button(row.unread ? MailAction.markRead.title : MailAction.markUnread.title,
+                   systemImage: row.unread ? MailAction.markRead.symbol : MailAction.markUnread.symbol) {
+                Task { await apply(row.unread ? .markRead : .markUnread, ids: [row.id]) }
+            }
+            Button(MailAction.archive.title, systemImage: MailAction.archive.symbol) {
+                Task { await apply(.archive, ids: [row.id]) }
+            }
+            Button("Labels", systemImage: "tag") {
+                Task {
+                    do {
+                        labels = try await server.get(["tags"])
+                        selection = [row.id]
+                        showLabels = true
+                    } catch { presentMutation(error) }
+                }
+            }
+            Button("Select", systemImage: "checkmark.circle") {
+                selecting = true
+                selection = [row.id]
+            }
+            Button(MailAction.trash.title, systemImage: MailAction.trash.symbol, role: .destructive) {
+                Task { await apply(.trash, ids: [row.id]) }
+            }
         }
     }
 
@@ -580,6 +678,7 @@ struct MailboxView: View {
         loadedPage = results.lastPage
         hasMore = results.hasMore
         revision = results.revision
+        lastSync = Date()
     }
 
     @MainActor private func followRevisions() async {

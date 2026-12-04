@@ -141,7 +141,7 @@ struct LabelChangesView: View {
                         .font(.system(size: 15))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .listRowBackground(Color.nmPanel)
+                        .nmListField()
                 } header: {
                     SectionHeader("Labels")
                 }

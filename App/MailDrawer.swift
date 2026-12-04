@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Mailboxes and accounts, presented as a sheet from the inbox's leading button.
+/// Mailboxes and accounts, shown as a left side panel over the inbox.
 struct MailDrawer: View {
     let accounts: [AccountSummary]
     let mailboxes: [Mailbox]
@@ -14,11 +14,25 @@ struct MailDrawer: View {
     let onChoose: (Mailbox) -> Void
     let onOutbox: () -> Void
     let onSettings: () -> Void
+    let onClose: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    private func dismiss() { onClose() }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Mailboxes").font(.headline).foregroundStyle(Color.nmText)
+                Spacer()
+                Button { onClose() } label: {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.nmMuted)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Close mailboxes")
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     SectionHeader("Accounts")
@@ -45,18 +59,8 @@ struct MailDrawer: View {
                     toolRow("Settings", systemImage: "gearshape")
                 }
             }
-            .background(Color.nmBackground)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                StatusStrip(text: syncText, trailing: nil, ok: true)
-            }
-            .navigationTitle("Mailboxes")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
         }
+        .background(Color.nmBackground)
     }
 
     private func accountRow(title: String, value: String?) -> some View {
@@ -65,15 +69,15 @@ struct MailDrawer: View {
             dismiss()
         } label: {
             HStack(spacing: 10) {
-                InitialsAvatar(name: title, size: 28)
-                Text(title).font(.system(size: 15)).foregroundStyle(Color.nmText)
+                InitialsAvatar(name: title, size: 26)
+                Text(title).font(.system(size: 14)).foregroundStyle(Color.nmText)
                 Spacer()
                 if selectedAccount == value {
                     Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
                 }
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 44)
+            .frame(minHeight: 40)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -89,11 +93,11 @@ struct MailDrawer: View {
                 Image(systemName: systemImage)
                     .foregroundStyle(selected ? Color.accentColor : Color.nmMuted)
                     .frame(width: 28)
-                Text(box.name).font(.system(size: 15)).foregroundStyle(Color.nmText)
+                Text(box.name).font(.system(size: 14)).foregroundStyle(Color.nmText)
                 Spacer()
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 44)
+            .frame(minHeight: 40)
             .background(selected ? Color.nmAccentSoft : Color.clear)
             .contentShape(Rectangle())
         }
@@ -109,7 +113,7 @@ struct MailDrawer: View {
                 Image(systemName: "tray.and.arrow.up")
                     .foregroundStyle(Color.nmMuted)
                     .frame(width: 28)
-                Text("Drafts and outbox").font(.system(size: 15)).foregroundStyle(Color.nmText)
+                Text("Drafts and outbox").font(.system(size: 14)).foregroundStyle(Color.nmText)
                 Spacer()
                 if reviewCount > 0 {
                     Text("\(reviewCount) to review")
@@ -121,7 +125,7 @@ struct MailDrawer: View {
                 }
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 44)
+            .frame(minHeight: 40)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -136,11 +140,11 @@ struct MailDrawer: View {
                 Image(systemName: systemImage)
                     .foregroundStyle(Color.nmMuted)
                     .frame(width: 28)
-                Text(title).font(.system(size: 15)).foregroundStyle(Color.nmText)
+                Text(title).font(.system(size: 14)).foregroundStyle(Color.nmText)
                 Spacer()
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 44)
+            .frame(minHeight: 40)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

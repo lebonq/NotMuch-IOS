@@ -321,7 +321,7 @@ struct MoveMailView: View {
             TextField("Filter folders", text: $folderFilter)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .font(.system(size: 14))
-                .listRowBackground(Color.nmPanel)
+                .nmListField()
             ForEach(filteredFolders) { folder in
                 Button {
                     destination = folder

@@ -4,6 +4,16 @@ struct RecipientInput {
     struct Match {
         let name: String
         let address: String
+
+        /// Full recipient text: `Name <address>`, or the bare address(es) for nameless contacts and groups.
+        var recipient: String {
+            guard !name.isEmpty, name != address, !address.contains(",") else { return address }
+            let special = CharacterSet(charactersIn: ",;\"<>@()[]:\\")
+            let shown = name.rangeOfCharacter(from: special) == nil
+                ? name
+                : "\"" + name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+            return "\(shown) <\(address)>"
+        }
     }
 
     let prefix: String
@@ -32,6 +42,11 @@ struct RecipientInput {
 
     func inserting(_ address: String) -> String {
         prefix + (prefix.isEmpty ? "" : " ") + address
+    }
+
+    /// Replaces the fragment being typed with the chosen recipient and leaves ", " ready for the next one.
+    func inserting(_ match: Match) -> String {
+        prefix + (prefix.isEmpty || prefix.hasSuffix(" ") ? "" : " ") + match.recipient + ", "
     }
 
     func matches(_ book: ContactBook) -> [Match] {

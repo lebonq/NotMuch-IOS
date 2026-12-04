@@ -209,6 +209,8 @@ struct LabelManagementView: View {
             if loaded && names.isEmpty { Text("No labels yet.").foregroundStyle(.secondary) }
         }
         .nmScreenBackground()
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListRowHeight, 36)
         .navigationTitle("Labels")
         .disabled(busy)
         .refreshable { await load() }
@@ -353,7 +355,7 @@ private struct LabelInlineEditor: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.system(size: 14, design: .monospaced))
-                    .textFieldStyle(.roundedBorder)
+                    .nmField()
                 if !hex.isEmpty {
                     Button("Auto") { hex = "" }.font(.footnote).buttonStyle(.bordered)
                 }
@@ -423,6 +425,7 @@ private struct RenameLabelView: View {
                 TextField("New label name", text: $destination)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .nmListField()
                 Button("Preview") { Task { await runPreview() } }
                     .disabled(trimmed.isEmpty || trimmed == source || busy)
             }

@@ -252,13 +252,14 @@ private struct SmartFolderForm: View {
         NavigationStack {
             Form {
                 Section("Name") {
-                    TextField("Name", text: $name)
+                    TextField("Name", text: $name).nmListField()
                 }
                 Section("Notmuch query") {
                     TextField("tag:inbox and tag:unread", text: $query, axis: .vertical)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .lineLimit(2...6)
+                        .nmListField()
                 }
                 if let problem { Text(problem).foregroundStyle(.orange) }
             }

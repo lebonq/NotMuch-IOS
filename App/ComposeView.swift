@@ -396,7 +396,7 @@ struct ComposeView: View {
         if activeRecipient == recipient, let contacts {
             ForEach(input.matches(contacts), id: \.address) { match in
                 Button {
-                    binding.wrappedValue = input.inserting(match.address)
+                    binding.wrappedValue = input.inserting(match)
                     activeRecipient = nil
                 } label: {
                     VStack(alignment: .leading) {

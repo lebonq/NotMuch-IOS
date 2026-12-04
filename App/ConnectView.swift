@@ -323,11 +323,6 @@ struct ConnectView: View {
 
 private struct FieldBox: ViewModifier {
     func body(content: Content) -> some View {
-        content
-            .foregroundStyle(Color.nmText)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine))
+        content.nmField().frame(minHeight: 44)
     }
 }

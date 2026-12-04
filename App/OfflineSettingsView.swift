@@ -86,6 +86,8 @@ struct OfflineSettingsView: View {
             .listRowBackground(Color.nmPanel)
         }
         .nmScreenBackground()
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListRowHeight, 36)
         .navigationTitle("Offline mail")
         .navigationBarTitleDisplayMode(.inline)
         .task {

@@ -219,6 +219,8 @@ struct AccountsManager: View {
         }
         .listStyle(.plain)
         .nmScreenBackground()
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListRowHeight, 36)
         .navigationTitle("Accounts")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -323,7 +325,7 @@ private struct AccountRow: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(12)
+        .padding(9)
         .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine, lineWidth: 1))
     }
@@ -338,14 +340,14 @@ private struct AccountFormSections: View {
     var body: some View {
         Section("Account") {
             if isNew {
-                TextField("Name", text: $draft.name).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("Name", text: $draft.name).textInputAutocapitalization(.never).autocorrectionDisabled().nmListField()
             } else {
                 LabeledContent("Name", value: draft.name)
             }
         }
         Section {
-            TextField("Folder", text: $draft.folder).textInputAutocapitalization(.never).autocorrectionDisabled()
-            TextField("Query", text: $draft.query).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("Folder", text: $draft.folder).textInputAutocapitalization(.never).autocorrectionDisabled().nmListField()
+            TextField("Query", text: $draft.query).textInputAutocapitalization(.never).autocorrectionDisabled().nmListField()
         } header: {
             Text("Filter")
         } footer: {
@@ -365,7 +367,7 @@ private struct AccountFormSections: View {
                !profile.permittedAddresses.isEmpty {
                 LabeledContent("Address", value: profile.permittedAddresses.joined(separator: ", "))
             }
-            TextField("Display name", text: $draft.displayName)
+            TextField("Display name", text: $draft.displayName).nmListField()
         }
         Section("Synchronization") {
             Picker("Sync profile", selection: $draft.syncProfile) {

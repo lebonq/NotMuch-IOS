@@ -224,11 +224,7 @@ struct ContactsEditor: View {
                         .font(.system(size: 14, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
-                        .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
-                        .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
-                        .listRowBackground(Color.nmBackground)
+                        .nmListField()
                 }
                 if !book.groups.isEmpty {
                     Section { groupChips(book).listRowInsets(EdgeInsets()).listRowBackground(Color.nmBackground) }
@@ -330,10 +326,10 @@ struct ContactsEditor: View {
             if canEdit { entryTarget = EntryTarget(index: item.id, entry: entry) }
         } label: {
             HStack(spacing: 10) {
-                InitialsAvatar(name: entry.name.isEmpty ? entry.email : entry.name, size: 32)
-                VStack(alignment: .leading, spacing: 1) {
+                InitialsAvatar(name: entry.name.isEmpty ? entry.email : entry.name, size: 28)
+                VStack(alignment: .leading, spacing: 0) {
                     Text(entry.name.isEmpty ? entry.email : entry.name)
-                        .font(.system(size: 15))
+                        .font(.system(size: 14))
                         .foregroundStyle(Color.nmText)
                         .lineLimit(1)
                     if !entry.name.isEmpty {
@@ -356,9 +352,10 @@ struct ContactsEditor: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.nmFaint)
             }
-            .padding(.vertical, 2)
+            .frame(minHeight: 36)
         }
         .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
         .swipeActions {
             if canEdit {
                 Button("Delete", role: .destructive) { self.book?.entries.remove(at: item.id) }
@@ -381,7 +378,7 @@ struct ContactsEditor: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.vertical, 4)
         }
     }
 
@@ -406,14 +403,16 @@ struct ContactsEditor: View {
                 Button {
                     if canEdit { groupTarget = GroupTarget(name: name, members: book.groups[name] ?? []) }
                 } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(name).font(.system(size: 15)).foregroundStyle(Color.nmText)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(name).font(.system(size: 14)).foregroundStyle(Color.nmText)
                         Text((book.groups[name] ?? []).joined(separator: ", "))
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(Color.nmMuted)
                             .lineLimit(2)
                     }
+                    .frame(minHeight: 36, alignment: .leading)
                 }
+                .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
                 .swipeActions {
                     if canEdit { Button("Delete", role: .destructive) { self.book?.groups[name] = nil } }
                 }
@@ -539,11 +538,12 @@ private struct EntryEditor: View {
         NavigationStack {
             Form {
                 Section("Contact") {
-                    TextField("Name", text: $name)
+                    TextField("Name", text: $name).nmListField()
                     TextField("Email", text: $email)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.emailAddress)
                         .autocorrectionDisabled()
+                        .nmListField()
                 }
                 Section {
                     TextEditor(text: $additional)
@@ -595,7 +595,7 @@ private struct GroupEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Group name", text: $name)
+                    TextField("Group name", text: $name).nmListField()
                     if duplicate { Text("A group with this name already exists.").foregroundStyle(.red) }
                 }
                 Section {

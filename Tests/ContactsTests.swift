@@ -62,4 +62,33 @@ final class ContactsTests: XCTestCase {
         let byGroup = RecipientInput("team").matches(book)
         XCTAssertEqual(byGroup.first?.address, "jane@example.test, bob@example.test")
     }
+
+    private let enzoJSON = """
+    {"entries": [{"name": "Enzo Martin", "email": "enzo@example.test"}], "groups": {}}
+    """
+
+    private func complete(_ typed: String) throws -> String {
+        let book = try ContactBook.decode(Data(enzoJSON.utf8))
+        let input = RecipientInput(typed)
+        let match = try XCTUnwrap(input.matches(book).first)
+        return input.inserting(match)
+    }
+
+    func testSelectingSuggestionReplacesFragmentWithFullRecipient() throws {
+        XCTAssertEqual(try complete("enz"), "Enzo Martin <enzo@example.test>, ")
+    }
+
+    func testSelectingSuggestionKeepsPreviousRecipients() throws {
+        XCTAssertEqual(try complete("a@x.test, enz"), "a@x.test, Enzo Martin <enzo@example.test>, ")
+    }
+
+    func testSelectingSuggestionIsCaseInsensitive() throws {
+        XCTAssertEqual(try complete("ENZ"), "Enzo Martin <enzo@example.test>, ")
+        XCTAssertEqual(try complete("ENZO@EX"), "Enzo Martin <enzo@example.test>, ")
+    }
+
+    func testSelectingSuggestionWithTrailingSpaces() throws {
+        XCTAssertEqual(try complete("enz "), "Enzo Martin <enzo@example.test>, ")
+        XCTAssertEqual(try complete("a@x.test,  enz "), "a@x.test, Enzo Martin <enzo@example.test>, ")
+    }
 }

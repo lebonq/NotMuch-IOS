@@ -214,3 +214,34 @@ extension View {
             .background(Color.nmBackground.ignoresSafeArea())
     }
 }
+
+extension View {
+    /// Boxed text input: raised fill + 1pt line stroke so it reads as tappable.
+    func nmField() -> some View {
+        self
+            .foregroundStyle(Color.nmText)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
+            .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine, lineWidth: 1))
+    }
+
+    /// Compact bordered button look for secondary actions (apply to a Button's label content).
+    func nmSecondaryButton() -> some View {
+        self
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32)
+            .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
+    }
+
+    /// Field inside a List/Form row: strips the row chrome so only the box shows.
+    func nmListField() -> some View {
+        self
+            .nmField()
+            .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+            .listRowBackground(Color.nmBackground)
+    }
+}

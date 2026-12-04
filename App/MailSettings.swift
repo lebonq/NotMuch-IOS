@@ -164,6 +164,8 @@ struct MailSettings: View {
             .listRowBackground(Color.nmPanel)
         }
         .nmScreenBackground()
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListRowHeight, 36)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(busy)
