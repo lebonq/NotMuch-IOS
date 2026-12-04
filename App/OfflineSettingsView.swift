@@ -1,0 +1,156 @@
+import SwiftUI
+
+struct OfflineSettingsView: View {
+    let server: MailServer
+    let tagColors: [String: String]
+    let pageSize: Int
+    let onSessionExpired: (MailError) -> Void
+
+    private enum Choice: Hashable { case recent, week, month, threeMonths, custom }
+
+    @State private var policy = OfflinePolicy()
+    @State private var from = Calendar.current.date(byAdding: .month, value: -1, to: Date()) ?? Date()
+    @State private var to = Date()
+    @State private var usage = (count: 0, bytes: 0)
+    @State private var error: String?
+    @State private var confirmClear = false
+    @StateObject private var downloader = OfflineDownloader()
+
+    var body: some View {
+        Form {
+            if let error { Text(error).foregroundStyle(.red) }
+            Section("Storage") {
+                Text(ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .file))
+                Text("\(usage.count) conversations saved").foregroundStyle(.secondary)
+            }
+            Section("Window") {
+                Picker("Window", selection: choice) {
+                    Text("Recent 50").tag(Choice.recent)
+                    Text("1 week").tag(Choice.week)
+                    Text("1 month").tag(Choice.month)
+                    Text("3 months").tag(Choice.threeMonths)
+                    Text("Custom").tag(Choice.custom)
+                }
+                .pickerStyle(.segmented)
+                if choice.wrappedValue == .custom {
+                    DatePicker("From", selection: $from, displayedComponents: .date)
+                    DatePicker("To", selection: $to, displayedComponents: .date)
+                }
+                if let query = policy.query(now: Date()) {
+                    Text(rangeText).font(.footnote).foregroundStyle(.secondary)
+                    Text(query).font(.footnote.monospaced()).foregroundStyle(.secondary)
+                } else {
+                    Text("Keeps the 50 conversations you opened most recently.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                Toggle("Include attachments", isOn: $policy.includeAttachments).disabled(true)
+                Picker("Storage limit", selection: $policy.limitMB) {
+                    ForEach(OfflinePolicy.limitChoices, id: \.self) { value in
+                        Text(value >= 1000 ? "\(value / 1000) GB" : "\(value) MB").tag(value)
+                    }
+                }
+                .disabled(policy.window == .recent)
+            } footer: {
+                Text("Attachments: coming soon")
+            }
+            Section("Download") {
+                if downloader.running {
+                    ProgressView(value: Double(downloader.done), total: Double(max(downloader.total, 1)))
+                    Text("\(downloader.done) of \(downloader.total)").font(.footnote).foregroundStyle(.secondary)
+                    Button("Cancel") { downloader.cancel() }
+                } else {
+                    Button("Download now") {
+                        downloader.start(server: server, policy: policy, pageSize: pageSize, onSessionExpired: onSessionExpired)
+                    }
+                    .disabled(policy.window == .recent)
+                }
+                if let failure = downloader.error { Text(failure).foregroundStyle(.red) }
+                if let note = downloader.message { Text(note).foregroundStyle(.secondary) }
+            }
+            Section {
+                NavigationLink("Saved conversations") {
+                    OfflineCopiesView(server: server, tagColors: tagColors)
+                }
+                Button("Clear offline mail", role: .destructive) { confirmClear = true }
+            }
+        }
+        .navigationTitle("Offline mail")
+        .task {
+            policy = OfflinePolicy.load(origin: server.origin)
+            if case .custom(let a, let b) = policy.window { from = a; to = b }
+            await refreshUsage()
+        }
+        .onChange(of: policy) { _, newValue in
+            newValue.save(origin: server.origin)
+            Task {
+                try? await ConversationCache.shared.setLimits(
+                    entries: newValue.maxEntries, bytes: newValue.maxBytes, session: server.token)
+            }
+        }
+        .onChange(of: from) { _, _ in applyCustom() }
+        .onChange(of: to) { _, _ in applyCustom() }
+        .onChange(of: downloader.running) { _, running in
+            if !running { Task { await refreshUsage() } }
+        }
+        .confirmationDialog("Clear all offline mail from this iPhone?", isPresented: $confirmClear) {
+            Button("Clear offline mail", role: .destructive) {
+                Task {
+                    do {
+                        try await ConversationCache.shared.clear(session: server.token)
+                        await refreshUsage()
+                    } catch { self.error = error.localizedDescription }
+                }
+            }
+        }
+    }
+
+    private var choice: Binding<Choice> {
+        Binding(
+            get: {
+                switch policy.window {
+                case .recent: return .recent
+                case .week: return .week
+                case .month: return .month
+                case .threeMonths: return .threeMonths
+                case .custom: return .custom
+                }
+            },
+            set: { value in
+                switch value {
+                case .recent: policy.window = .recent
+                case .week: policy.window = .week
+                case .month: policy.window = .month
+                case .threeMonths: policy.window = .threeMonths
+                case .custom: policy.window = .custom(from: from, to: to)
+                }
+            }
+        )
+    }
+
+    private func applyCustom() {
+        if case .custom = policy.window { policy.window = .custom(from: from, to: to) }
+    }
+
+    private var rangeText: String {
+        let calendar = Calendar.current
+        let start: String
+        let end: String
+        switch policy.window {
+        case .custom(let a, let b):
+            start = OfflinePolicy.day(min(a, b), calendar)
+            end = OfflinePolicy.day(max(a, b), calendar)
+        default:
+            let query = policy.query(now: Date()) ?? ""
+            start = String(query.dropFirst(5).prefix(10))
+            end = OfflinePolicy.day(Date(), calendar)
+        }
+        return "From \(start) to \(end)"
+    }
+
+    @MainActor private func refreshUsage() async {
+        do { usage = try await ConversationCache.shared.usage(session: server.token) }
+        catch { self.error = error.localizedDescription }
+    }
+}

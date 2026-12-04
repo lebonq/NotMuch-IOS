@@ -3,12 +3,31 @@ import SwiftUI
 
 actor ConversationCache {
     static let shared = ConversationCache()
-    private let maxEntries = 50
-    private let maxBytes = 25 * 1024 * 1024
     private var invalidated: Set<String> = []
+
+    /// Limits come from the offline policy saved for this session; recent-50 / 25 MB by default.
+    func setLimits(entries: Int, bytes: Int, session: String) throws {
+        UserDefaults.standard.set([entries, bytes], forKey: limitsKey(session))
+    }
+
+    func usage(session: String) throws -> (count: Int, bytes: Int) {
+        let all = try files(session: session)
+        return (all.count, all.reduce(0) { $0 + $1.size })
+    }
+
+    private func limits(session: String) -> (entries: Int, bytes: Int) {
+        if let saved = UserDefaults.standard.array(forKey: limitsKey(session)) as? [Int], saved.count == 2 {
+            return (saved[0], saved[1])
+        }
+        return (OfflinePolicy.recentEntries, OfflinePolicy.recentBytes)
+    }
+
+    private func limitsKey(_ session: String) -> String { "offline-limits." + hash(session) }
 
     func store(_ data: Data, threadID: String, session: String) throws {
         guard !invalidated.contains(hash(session)) else { return }
+        let maxEntries = limits(session: session).entries
+        let maxBytes = limits(session: session).bytes
         guard data.count <= maxBytes else { throw MailError("This conversation is too large to save offline.") }
         let directory = directory(for: session)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

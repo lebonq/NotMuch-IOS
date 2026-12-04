@@ -123,6 +123,26 @@ struct MailSettings: View {
                     } label: { settingsRow("Moves to review", "Pending file moves", "arrow.right.doc.on.clipboard") }
                 }
             }
+            Section {
+                NavigationLink {
+                    OfflineSettingsView(
+                        server: server, tagColors: [:],
+                        pageSize: min(50, capabilities?.limits.searchPageSize ?? 50),
+                        onSessionExpired: onSessionExpired
+                    )
+                } label: { settingsRow("Offline mail", "Keep mail on this iPhone", "arrow.down.circle") }
+            } header: {
+                HStack(spacing: 8) {
+                    Text("Offline mail")
+                    Text("Work in progress")
+                        .font(.caption2)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.orange.opacity(0.2)))
+                        .foregroundStyle(.orange)
+                        .textCase(nil)
+                }
+            }
             Section("Contacts and accounts") {
                 if capabilities?.features.contains("contact_book") == true {
                     NavigationLink {
