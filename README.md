@@ -34,3 +34,18 @@ Apple Account, refresh the signing before the seven-day expiry.
 For Linux setup, see [SideStore's prerequisites](https://docs.sidestore.io/docs/installation/prerequisites.html).
 On a Mac with full Xcode and XcodeGen, run `bash scripts/build-ipa.sh` to
 produce the same IPA in `dist/`.
+
+## Comparing screens with the PWA
+
+Every push to a `feat/` branch runs **iPhone screenshots**. Its
+`iphone-screenshots` artifact holds each main screen in light and dark
+appearance, rendered by a Debug build from `UITests/Fixtures/mail.json`. This
+disposable fixture data replaces the server, so no session or real mail is
+involved. To capture the PWA with the same data and pair the two sets
+side by side, run:
+
+```sh
+bash scripts/compare-screens.sh /path/to/NotMuchRustGui /path/to/iphone-screenshots out/
+```
+
+This needs Node with the PWA's `web/` dependencies installed, and Python with Pillow.

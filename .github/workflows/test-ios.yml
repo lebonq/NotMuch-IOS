@@ -21,4 +21,4 @@ jobs:
         run: |
           simulator="$(xcrun simctl list -j devices available | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"]; print(next(device["udid"] for runtime, entries in devices.items() if "iOS-" in runtime for device in entries if device["name"].startswith("iPhone")))')"
           xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \
-            -destination "id=$simulator" CODE_SIGNING_ALLOWED=NO test
+            -destination "id=$simulator" -only-testing:NotMuchRustIOSTests CODE_SIGNING_ALLOWED=NO test

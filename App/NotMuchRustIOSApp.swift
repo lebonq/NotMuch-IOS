@@ -35,6 +35,12 @@ private struct InboxView: View {
         .task {
             guard !restored else { return }
             restored = true
+            #if DEBUG
+            if UIFixtureMode.isActive {
+                server = UIFixtureMode.server
+                return
+            }
+            #endif
             do {
                 if let saved = try SessionStore.load() {
                     address = saved.origin.absoluteString

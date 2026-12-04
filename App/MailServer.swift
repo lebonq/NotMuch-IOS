@@ -181,6 +181,9 @@ struct MailServer: Codable {
         config.httpShouldSetCookies = false
         config.urlCache = nil
         config.timeoutIntervalForRequest = 20
+        #if DEBUG
+        if UIFixtureMode.isActive { config.protocolClasses = [UIFixtureProtocol.self] }
+        #endif
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }()
 
