@@ -6,13 +6,24 @@ Enter the server’s HTTPS address and pairing code, or tap **Scan pairing QR
 code** to fill both fields. Check the displayed server address, then tap
 **Pair and show mail**.
 
-The app shows the 20 most recent messages with colored tag badges. Pull down to
-refresh. The server session is saved in this device’s Keychain. Use
+The app pages through any notmuch search, filtered by account or across All
+accounts, with mailboxes and smart folders from the server. Pull down to
+refresh. Loaded pages always come from one database revision: when mail changes
+while paging, the app reloads them from the first page. The server session is saved in this device’s Keychain. Use
 **Disconnect** to remove the saved login from the app.
 
 Tap a message’s sender or subject to open its conversation. The selected
 message opens in a card with recipients, labels, attachment details, and
 selectable plain text. Expand other messages or reveal quoted text as needed.
+The server's reading preference decides whether an opened unread message is
+marked read immediately, after two seconds, or never.
+
+Compose saves versioned drafts on the server. If a draft changed on another
+device, the app shows which fields differ and lets you keep the server version
+or your edits. After **Send**, **Undo send** stays available while the server's
+undo delay runs. A delivery whose response was lost stays in Outbox for review
+and blocks new sends until reviewed. Retrying an uncertain delivery requires
+confirming that you checked Sent.
 
 In the public GitHub repository, open **Actions → Build iPhone IPA → Run
 workflow**. On a successful run, download the artifact and extract the IPA.

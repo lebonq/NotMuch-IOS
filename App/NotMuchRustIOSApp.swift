@@ -4,9 +4,12 @@ import VisionKit
 
 @main
 struct NotMuchRustIOSApp: App {
+    @AppStorage("mail-appearance") private var theme = "system"
+
     var body: some Scene {
         WindowGroup {
             InboxView()
+                .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
         }
     }
 }
@@ -15,9 +18,6 @@ private struct InboxView: View {
     @State private var address = ""
     @State private var code = ""
     @State private var server: MailServer?
-    @State private var page: MailPage?
-    @State private var tagColors: [String: String] = [:]
-    @State private var tagColorWarning = false
     @State private var error: String?
     @State private var busy = false
     @State private var restored = false
@@ -26,7 +26,8 @@ private struct InboxView: View {
     var body: some View {
         NavigationStack {
             if let server {
-                inbox(server)
+                MailboxView(server: server, onDisconnect: disconnect, onSessionExpired: expireSession)
+                    .id(server.token)
             } else {
                 connectionForm
             }
@@ -38,7 +39,6 @@ private struct InboxView: View {
                 if let saved = try SessionStore.load() {
                     address = saved.origin.absoluteString
                     server = saved
-                    await refresh(saved)
                 }
             } catch {
                 self.error = error.localizedDescription
@@ -84,64 +84,6 @@ private struct InboxView: View {
         .navigationTitle("Connect to mail")
     }
 
-    private func inbox(_ server: MailServer) -> some View {
-        List {
-            if let error { Text(error).foregroundStyle(.red) }
-            if tagColorWarning {
-                Text("Couldn’t load custom tag colors. Pull down to retry.")
-                    .foregroundStyle(.secondary)
-            }
-            if let page {
-                if page.skipped > 0 {
-                    Text("Unreadable messages in this page: \(page.skipped)")
-                        .foregroundStyle(.secondary)
-                }
-                if page.messages.isEmpty && page.skipped == 0 {
-                    Text("No messages").foregroundStyle(.secondary)
-                }
-                ForEach(page.messages) { message in
-                    VStack(alignment: .leading, spacing: 4) {
-                        NavigationLink {
-                            ConversationReader(server: server, selected: message, tagColors: tagColors)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(message.senderName.isEmpty ? message.sender : message.senderName)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                Text(message.subject.isEmpty ? "(No subject)" : message.subject)
-                                    .fontWeight(message.tags.contains("unread") ? .semibold : .regular)
-                                if let date = message.date {
-                                    Text(date).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        if !message.tags.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 5) {
-                                    ForEach(message.tags, id: \.self) { tag in
-                                        TagBadge(name: tag, override: tagColors[tag])
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if busy {
-                ProgressView("Loading mail")
-            } else {
-                Button("Retry") { Task { await refresh(server) } }
-            }
-        }
-        .navigationTitle("Recent mail")
-        .refreshable { await refresh(server) }
-        .toolbar {
-            Button("Disconnect") {
-                do { try disconnect() } catch { self.error = error.localizedDescription }
-            }
-            .disabled(busy)
-        }
-    }
-
     @MainActor private func connect() async {
         guard !busy else { return }
         busy = true
@@ -154,55 +96,37 @@ private struct InboxView: View {
             code = ""
             try SessionStore.save(paired)
             server = paired
-            await loadMessages(paired)
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    @MainActor private func refresh(_ server: MailServer) async {
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
-        await loadMessages(server)
-    }
-
-    @MainActor private func loadMessages(_ server: MailServer) async {
-        error = nil
-        do {
-            page = try await server.recentMessages()
-            do {
-                tagColors = try await server.tagColors()
-                tagColorWarning = false
-            } catch {
-                tagColorWarning = true
-            }
-        } catch let failure as MailError where failure.expired {
-            // Clear the inbox even if deleting the local credential fails.
-            self.server = nil
-            clearInbox()
-            do {
-                try SessionStore.clear()
-                error = failure.localizedDescription
-            } catch {
-                self.error = "\(failure.localizedDescription) \(error.localizedDescription)"
-            }
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func disconnect() throws {
+    private func disconnect() async throws {
+        guard let server else { return }
+        var notice: String?
+        do { _ = try await server.request(["session"], method: "DELETE") }
+        catch let failure as MailError where failure.expired {}
+        catch { notice = "Server sign-out could not be confirmed. This iPhone was disconnected. \(error.localizedDescription)" }
         try SessionStore.clear()
-        server = nil
-        clearInbox()
-        error = nil
+        self.server = nil
+        self.error = notice
+        do { try await ConversationCache.shared.invalidate(session: server.token) }
+        catch { self.error = [notice, "Offline copies could not be cleared."].compactMap { $0 }.joined(separator: " ") }
     }
 
-    private func clearInbox() {
-        page = nil
-        tagColors = [:]
-        tagColorWarning = false
+    private func expireSession(_ failure: MailError) {
+        guard let expiredSession = server?.token else { return }
+        server = nil
+        do {
+            try SessionStore.clear()
+            error = failure.localizedDescription
+        } catch {
+            self.error = "\(failure.localizedDescription) \(error.localizedDescription)"
+        }
+        Task {
+            do { try await ConversationCache.shared.invalidate(session: expiredSession) }
+            catch { self.error = "\(failure.localizedDescription) Offline copies could not be cleared." }
+        }
     }
 
     @MainActor private func openScanner() async {

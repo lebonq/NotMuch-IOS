@@ -56,68 +56,124 @@ struct MailServer: Codable {
         return MailServer(origin: origin, token: cookie.value)
     }
 
-    func recentMessages() async throws -> MailPage {
-        var components = URLComponents()
-        components.path = "/api/v1/search"
-        components.queryItems = [
-            .init(name: "q", value: "*"), .init(name: "size", value: "20"),
-            .init(name: "page", value: "0"), .init(name: "threaded", value: "false"),
-            .init(name: "order", value: "date"), .init(name: "reverse", value: "false")
+    func search(_ scope: SearchScope, page: Int, size: Int) async throws -> MailSnapshot {
+        var query: [URLQueryItem] = [
+            .init(name: "q", value: scope.query),
+            .init(name: "size", value: String(size)),
+            .init(name: "page", value: String(page)),
+            .init(name: "threaded", value: String(scope.threaded)),
+            .init(name: "order", value: scope.order.rawValue)
         ]
-        guard let url = components.url(relativeTo: origin) else {
-            throw MailError("The inbox URL could not be created.")
+        if let account = scope.account { query.append(.init(name: "account", value: account)) }
+        let (data, response) = try await request(["search"], query: query)
+        guard let revision = response.value(forHTTPHeaderField: "X-Db-Revision"), !revision.isEmpty else {
+            throw MailError("The server did not return a database revision. Update the server and retry.")
         }
-        var request = URLRequest(url: url)
-        request.setValue("\(Self.cookieName)=\(token)", forHTTPHeaderField: "Cookie")
-        let (data, response) = try await Self.send(request)
-        if response.statusCode == 401 { throw MailError("Your session expired. Pair with the server again.", expired: true) }
-        guard response.statusCode == 200 else { throw Self.responseError(response.statusCode) }
-        do {
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-            return try decoder.decode(MailPage.self, from: data)
-        } catch {
-            throw MailError("The server returned an inbox response this app could not read.")
-        }
+        return try MailSnapshot(page: Self.decode(MailPage.self, from: data), revision: revision)
     }
 
-    func conversation(id: String) async throws -> MailConversation {
-        let pathCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        guard !id.isEmpty, id != ".", id != "..",
-              let encoded = id.addingPercentEncoding(withAllowedCharacters: pathCharacters) else {
-            throw MailError("This conversation has an invalid ID.")
-        }
-        var components = URLComponents()
-        components.percentEncodedPath = "/api/v1/threads/" + encoded
-        guard let url = components.url(relativeTo: origin) else {
-            throw MailError("The conversation URL could not be created.")
-        }
-        var request = URLRequest(url: url)
-        request.setValue("\(Self.cookieName)=\(token)", forHTTPHeaderField: "Cookie")
-        let (data, response) = try await Self.send(request)
-        if response.statusCode == 401 {
-            throw MailError("Your session expired. Go back and refresh to pair again.", expired: true)
-        }
-        if response.statusCode == 404 { throw MailError("This conversation is no longer available.") }
-        guard response.statusCode == 200 else { throw Self.responseError(response.statusCode) }
-        do {
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-            return try decoder.decode(MailConversation.self, from: data)
-        } catch {
-            throw MailError("The server returned a conversation this app could not read.")
-        }
+    func conversation(id: String) async throws -> (MailConversation, Data, String?) {
+        let (data, response) = try await request(["threads", id])
+        return (
+            try Self.decode(MailConversation.self, from: data), data,
+            response.value(forHTTPHeaderField: "X-Db-Revision")
+        )
     }
 
     func tagColors() async throws -> [String: String] {
-        var request = URLRequest(url: origin.appending(path: "api/v1/preferences"))
-        request.setValue("\(Self.cookieName)=\(token)", forHTTPHeaderField: "Cookie")
+        let preferences: TagPreferences = try await get(["preferences"])
+        return preferences.tagColors ?? preferences.customTags ?? [:]
+    }
+
+    func get<T: Decodable>(_ path: [String]) async throws -> T {
+        let (data, _) = try await request(path)
+        return try Self.decode(T.self, from: data)
+    }
+
+    func request(
+        _ path: [String], query: [URLQueryItem] = [], method: String = "GET",
+        body: Data? = nil, headers: [String: String] = [:]
+    ) async throws -> (Data, HTTPURLResponse) {
+        let request = try authenticatedRequest(path, query: query, method: method, body: body, headers: headers)
         let (data, response) = try await Self.send(request)
-        guard response.statusCode == 200 else { throw Self.responseError(response.statusCode) }
+        try Self.validate(response, data: data)
+        return (data, response)
+    }
+
+    func watchRevisions(_ receive: (String) async -> Void) async throws {
+        let request = try authenticatedRequest(["events"], headers: ["Accept": "text/event-stream"])
+        let (bytes, response) = try await Self.transport.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw MailError("Invalid live update response.") }
+        try Self.validate(http, data: Data())
+        var event: String?
+        var id: String?
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            if line.hasPrefix("event: ") { event = String(line.dropFirst(7)) }
+            if line.hasPrefix("id: ") { id = String(line.dropFirst(4)) }
+            // AsyncBytes.lines omits blank lines. The server emits one data line per event.
+            if line.hasPrefix("data: ") {
+                if event == "revision", let id { await receive(id) }
+                if event == "unavailable" { throw MailError("The server database is temporarily unavailable.") }
+                event = nil
+                id = nil
+            }
+        }
+        throw MailError("The live update connection ended.")
+    }
+
+    private func authenticatedRequest(
+        _ path: [String], query: [URLQueryItem] = [], method: String = "GET",
+        body: Data? = nil, headers: [String: String] = [:]
+    ) throws -> URLRequest {
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let segments = try path.map { part in
+            guard !part.isEmpty, part != ".", part != "..",
+                  let encoded = part.addingPercentEncoding(withAllowedCharacters: unreserved) else {
+                throw MailError("The server resource identifier is invalid.")
+            }
+            return encoded
+        }
+        var components = URLComponents()
+        components.percentEncodedPath = "/api/v1/" + segments.joined(separator: "/")
+        if !query.isEmpty {
+            components.queryItems = query
+            // Form-style query decoding at the server treats a bare plus as space.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let url = components.url(relativeTo: origin) else {
+            throw MailError("The server request URL is invalid.")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("\(Self.cookieName)=\(token)", forHTTPHeaderField: "Cookie")
+        if method != "GET" { request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin") }
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        return request
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let preferences = try decoder.decode(TagPreferences.self, from: data)
-        return preferences.tagColors ?? preferences.customTags ?? [:]
+        do {
+            return try decoder.decode(type, from: data)
+        } catch {
+            throw MailError("The server returned a response this app could not read. Check server compatibility.")
+        }
+    }
+
+    private static func validate(_ response: HTTPURLResponse, data: Data) throws {
+        if response.statusCode == 401 {
+            throw MailError("Your session expired. Pair with the server again.", expired: true)
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            if let failure = MailError.server(data, status: response.statusCode) { throw failure }
+            throw responseError(response.statusCode)
+        }
     }
 
     private static let transport: URLSession = {
@@ -140,7 +196,7 @@ struct MailServer: Codable {
         switch status {
         case 300..<400: return MailError("The server redirected the request. Enter its final HTTPS address.")
         case 403: return MailError("The server denied access. Check that your iPhone is connected to Tailscale with an allowed login.")
-        default: return MailError("The server returned HTTP \(status).")
+        default: return MailError("The server returned HTTP \(status).", status: status)
         }
     }
 }
@@ -164,12 +220,75 @@ private struct TagPreferences: Decodable {
     let customTags: [String: String]?
 }
 
+
+struct SearchScope: Equatable {
+    var query = "tag:inbox"
+    var account: String?
+    var threaded = false
+    var order: SearchOrder = .date
+}
+
+enum SearchOrder: String, CaseIterable {
+    case date, correspondent, subject
+}
+
+struct MailSnapshot {
+    let page: MailPage
+    let revision: String
+}
+
 struct MailPage: Decodable {
+    let page: Int
+    let size: Int
+    let total: Int
+    let slots: [SearchSlot]
+    let threadStats: [ThreadStats]?
     let skipped: Int
     let messages: [MailSummary]
 }
 
-struct MailSummary: Decodable, Identifiable {
+struct SearchSlot: Decodable {
+    let start: Int
+    let end: Int
+}
+
+struct ThreadStats: Decodable, Identifiable {
+    let threadId: String
+    let messages: Int
+    let unread: Int
+    var id: String { threadId }
+}
+
+struct AccountSummary: Decodable, Identifiable {
+    let name: String
+    var id: String { name }
+}
+
+struct Mailbox: Decodable, Identifiable {
+    let name: String
+    let query: String
+    var id: String { name }
+}
+
+struct SmartFolders: Decodable {
+    let folders: [Mailbox]
+}
+
+struct MailCapabilities: Decodable {
+    struct Limits: Decodable {
+        let searchPageSize: Int
+        let queryBytes: Int
+    }
+
+    let apiVersion: Int
+    let schemaVersion: Int
+    let features: [String]
+    let actions: [String]
+    let permissions: [String]
+    let limits: Limits
+}
+
+struct MailSummary: Decodable, Hashable, Identifiable {
     let id: String
     let threadId: String
     let subject: String
@@ -177,9 +296,11 @@ struct MailSummary: Decodable, Identifiable {
     let senderName: String
     let date: String?
     let tags: [String]
+    let snippet: String?
 }
 
-struct MailConversation: Decodable {
+struct MailConversation: Decodable, Identifiable {
+    let id: String
     let subject: String
     let skipped: Int
     let messages: [OpenedMail]
@@ -191,11 +312,12 @@ struct OpenedMail: Decodable, Identifiable {
     let foldedBody: String
     let hiddenLines: Int
     let details: MailDetails
+    let hasHtml: Bool
 
     var id: String { summary.id }
 
     private enum CodingKeys: String, CodingKey {
-        case body, foldedBody, hiddenLines, details
+        case body, foldedBody, hiddenLines, details, hasHtml
     }
 
     init(from decoder: Decoder) throws {
@@ -205,6 +327,7 @@ struct OpenedMail: Decodable, Identifiable {
         foldedBody = try fields.decode(String.self, forKey: .foldedBody)
         hiddenLines = try fields.decode(Int.self, forKey: .hiddenLines)
         details = try fields.decode(MailDetails.self, forKey: .details)
+        hasHtml = try fields.decodeIfPresent(Bool.self, forKey: .hasHtml) ?? false
     }
 }
 
@@ -227,13 +350,35 @@ struct MailAttachment: Decodable, Identifiable {
 struct MailError: LocalizedError {
     let message: String
     let expired: Bool
+    let status: Int?
+    /// Machine-readable server code, such as `mail_selection_changed`.
+    let code: String?
+    /// JSON of the server's current resource sent with a conflict, such as the latest draft.
+    let current: Data?
 
-    init(_ message: String, expired: Bool = false) {
+    init(_ message: String, expired: Bool = false, status: Int? = nil, code: String? = nil, current: Data? = nil) {
         self.message = message
         self.expired = expired
+        self.status = status
+        self.code = code
+        self.current = current
     }
 
     var errorDescription: String? { message }
+
+    var isConflict: Bool { status == 409 }
+    var selectionChanged: Bool { isConflict && code == "mail_selection_changed" }
+
+    /// Reads the API error document `{error, code?, current?}`.
+    static func server(_ data: Data, status: Int) -> MailError? {
+        guard let document = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let message = document["error"] as? String else { return nil }
+        let current = document["current"].flatMap { value -> Data? in
+            guard JSONSerialization.isValidJSONObject(value) else { return nil }
+            return try? JSONSerialization.data(withJSONObject: value)
+        }
+        return MailError(message, status: status, code: document["code"] as? String, current: current)
+    }
 }
 
 enum SessionStore {

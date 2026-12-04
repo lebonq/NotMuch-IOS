@@ -1,0 +1,24 @@
+name: Test iPhone app
+on:
+  push:
+    branches: ["feat/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Run iOS tests
+        shell: bash
+        run: |
+          simulator="$(xcrun simctl list -j devices available | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"]; print(next(device["udid"] for runtime, entries in devices.items() if "iOS-" in runtime for device in entries if device["name"].startswith("iPhone")))')"
+          xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \
+            -destination "id=$simulator" CODE_SIGNING_ALLOWED=NO test
