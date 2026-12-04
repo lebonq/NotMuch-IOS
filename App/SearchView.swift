@@ -1,16 +1,417 @@
 import SwiftUI
 
-/// Placeholder; replaced by the full search screen in a later update.
+enum SearchQuery {
+    /// Appends an operator to the query, separated by a space when needed.
+    static func insert(_ op: String, into query: String) -> String {
+        let token: String
+        switch op {
+        case "is:unread": token = "tag:unread"
+        case "has:attachment": token = "tag:attachment"
+        default: token = op
+        }
+        if query.isEmpty || query.hasSuffix(" ") { return query + token }
+        return query + " " + token
+    }
+}
+
+enum RecentQueries {
+    /// Puts `query` first, removes older copies and keeps at most `limit` entries.
+    static func push(_ query: String, into list: [String], limit: Int = 8) -> [String] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return list }
+        var result = [trimmed] + list.filter { $0 != trimmed }
+        if result.count > limit { result = Array(result.prefix(limit)) }
+        return result
+    }
+}
+
+private struct ChipFlow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 320
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: width, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
 struct SearchView: View {
     let server: MailServer
     let tagColors: [String: String]
     let onSessionExpired: (MailError) -> Void
 
+    @State private var query = ""
+    @State private var results: PagedResults?
+    @State private var searchedQuery = ""
+    @State private var elapsed: Double?
+    @State private var loading = false
+    @State private var error: String?
+    @State private var generation = 0
+    @State private var recent: [String] = []
+    @State private var saved: [SmartFolderEntry] = []
+    @State private var opened: MailSummary?
+    @State private var capabilities: MailCapabilities?
+    @State private var askingName = false
+    @State private var folderName = ""
+    @State private var notice: String?
+
+    private static let operators = [
+        "from:", "to:", "tag:", "date:", "subject:", "has:attachment", "is:unread",
+    ]
+
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var showingResults: Bool { results != nil }
+    private var recentKey: String { "recentSearches." + server.origin.absoluteString }
+    private var canWrite: Bool { capabilities?.permissions.contains("mail_write") == true }
+    private var durable: Bool { capabilities?.features.contains("durable_operations") == true }
+
+    private var groups: [(title: String, items: [MailboxRow])] {
+        MailSections.group(
+            results?.rows ?? [], date: { MailStyle.parse($0.message.date) },
+            now: Date(), calendar: Calendar.current
+        )
+    }
+
     var body: some View {
         NavigationStack {
-            Text("Search is coming in the next update")
-                .foregroundStyle(Color.nmMuted)
-                .navigationTitle("Search")
+            List {
+                searchField
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 4, trailing: 14))
+                ChipFlow {
+                    ForEach(Self.operators, id: \.self) { op in
+                        Button {
+                            query = SearchQuery.insert(op, into: query)
+                        } label: {
+                            Text(op)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(Color.nmSecondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .overlay(Capsule().stroke(Color.nmLine, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+                if let error {
+                    Text(error).foregroundStyle(.red)
+                }
+                if let notice {
+                    Text(notice).font(.footnote).foregroundStyle(Color.nmMuted)
+                }
+                if showingResults {
+                    resultsSection
+                } else {
+                    idleSections
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("Search")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $opened) { message in
+                ConversationReader(
+                    server: server, selected: message, tagColors: tagColors,
+                    onSessionExpired: onSessionExpired, onCompose: nil,
+                    canWrite: canWrite, durable: durable
+                )
+                .id(message.id)
+            }
+            .alert("Save as folder", isPresented: $askingName) {
+                TextField("Name", text: $folderName)
+                Button("Save") { Task { await saveFolder() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(trimmedQuery)
+            }
+            .task {
+                recent = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
+                await loadContext()
+            }
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.nmMuted)
+            TextField("Notmuch query", text: $query)
+                .font(.system(size: 14, design: .monospaced))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .accessibilityLabel("Notmuch query")
+                .onSubmit { Task { await run(query) } }
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    results = nil
+                    error = nil
+                    elapsed = nil
+                    generation += 1
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color.nmMuted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear query")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine, lineWidth: 1))
+    }
+
+    @ViewBuilder private var resultsSection: some View {
+        HStack {
+            Text(metaText)
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(Color.nmMuted)
+            Spacer()
+            Button {
+                folderName = ""
+                askingName = true
+            } label: {
+                Text("Save as folder")
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.nmLine, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        }
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
+        ForEach(groups, id: \.title) { group in
+            Section {
+                ForEach(group.items) { row in
+                    resultRow(row)
+                }
+            } header: {
+                SectionHeader(group.title)
+            }
+        }
+        if loading {
+            ProgressView()
+        } else if results?.hasMore == true {
+            Button("Load more") { Task { await loadMore() } }
+        } else if (results?.rows.isEmpty ?? true) && error == nil {
+            ContentUnavailableView("No messages", systemImage: "tray")
+        }
+    }
+
+    @ViewBuilder private var idleSections: some View {
+        if !saved.isEmpty {
+            Section {
+                ForEach(saved, id: \.name) { folder in
+                    Button {
+                        query = folder.query
+                        Task { await run(folder.query) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(folder.name)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Color.nmText)
+                            Text(folder.query)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(Color.nmMuted)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            } header: {
+                SectionHeader("Saved searches")
+            }
+        }
+        if !recent.isEmpty {
+            Section {
+                ForEach(recent, id: \.self) { item in
+                    Button {
+                        query = item
+                        Task { await run(item) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "clock").foregroundStyle(Color.nmMuted)
+                            Text(item)
+                                .font(.system(size: 13, design: .monospaced))
+                                .foregroundStyle(Color.nmText)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            } header: {
+                SectionHeader("Recent")
+            }
+        }
+    }
+
+    private var metaText: String {
+        let count = results?.rows.count ?? 0
+        let more = results?.hasMore == true ? "+" : ""
+        var text = "\(count)\(more) result\(count == 1 && more.isEmpty ? "" : "s")"
+        if let elapsed { text += " \u{00B7} " + String(format: "%.2f s", elapsed) }
+        return text
+    }
+
+    @ViewBuilder private func resultRow(_ row: MailboxRow) -> some View {
+        let message = row.message
+        let sender = message.senderName.isEmpty ? message.sender : message.senderName
+        let count = row.count ?? 1
+        Button {
+            opened = message
+        } label: {
+            MailRow(
+                sender: sender,
+                date: MailStyle.listDate(message.date),
+                subject: message.subject.isEmpty ? "(No subject)" : message.subject,
+                unread: row.unread,
+                thread: count > 1 ? "\(count)" : nil,
+                labels: message.tags,
+                tagColors: tagColors
+            )
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets())
+    }
+
+    // MARK: Loading
+
+    @MainActor private func loadContext() async {
+        do {
+            let available: MailCapabilities = try await server.get(["capabilities"])
+            capabilities = available
+            if available.features.contains("smart_folders") {
+                let list: SmartFolderList = try await server.get(["smart-folders"])
+                saved = list.folders
+            }
+        } catch {
+            if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
+        }
+    }
+
+    @MainActor private func run(_ text: String) async {
+        let requested = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !requested.isEmpty else { return }
+        generation += 1
+        let mine = generation
+        loading = true
+        error = nil
+        notice = nil
+        results = nil
+        searchedQuery = requested
+        let started = Date()
+        defer { if generation == mine { loading = false } }
+        let size = min(50, capabilities?.limits.searchPageSize ?? 50)
+        var scope = SearchScope()
+        scope.query = requested
+        do {
+            for _ in 0..<3 {
+                var paged = PagedResults(threaded: scope.threaded)
+                let snapshot = try await server.search(scope, page: 0, size: size)
+                guard generation == mine else { return }
+                if paged.append(snapshot) {
+                    results = paged
+                    elapsed = Date().timeIntervalSince(started)
+                    recent = RecentQueries.push(requested, into: recent)
+                    UserDefaults.standard.set(recent, forKey: recentKey)
+                    return
+                }
+            }
+            throw MailError("Mail kept changing while loading. Try again.")
+        } catch {
+            guard generation == mine else { return }
+            present(error)
+        }
+    }
+
+    @MainActor private func loadMore() async {
+        guard var paged = results, paged.hasMore, !loading else { return }
+        let mine = generation
+        loading = true
+        defer { loading = false }
+        var scope = SearchScope()
+        scope.query = searchedQuery
+        let size = min(50, capabilities?.limits.searchPageSize ?? 50)
+        do {
+            let next = try await server.search(scope, page: paged.lastPage + 1, size: size)
+            guard generation == mine else { return }
+            if paged.append(next) {
+                results = paged
+            } else {
+                error = "Mail changed while loading. Search again to refresh."
+            }
+        } catch {
+            guard generation == mine else { return }
+            present(error)
+        }
+    }
+
+    // MARK: Smart folders
+
+    @MainActor private func saveFolder() async {
+        let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entry = SmartFolderEntry(name: name, query: searchedQuery)
+        error = nil
+        notice = nil
+        do {
+            var list: SmartFolderList = try await server.get(["smart-folders"])
+            for attempt in 0..<2 {
+                let updated = list.folders + [entry]
+                if let problem = SmartFolderRules.problem(updated) {
+                    error = problem
+                    return
+                }
+                do {
+                    let (data, _) = try await server.request(
+                        ["smart-folders"], method: "PUT",
+                        body: MailServer.json(SmartFolderWrite(version: list.version, folders: updated))
+                    )
+                    let result = try MailServer.decode(SmartFolderList.self, from: data)
+                    saved = result.folders
+                    notice = "Saved \"\(name)\"."
+                    return
+                } catch {
+                    guard attempt == 0, let failure = error as? MailError,
+                          let current = SmartFolderRules.conflictList(failure) else { throw error }
+                    list = current
+                }
+            }
+        } catch {
+            present(error)
+        }
+    }
+
+    @MainActor private func present(_ failure: Error) {
+        if let mailError = failure as? MailError, mailError.expired { onSessionExpired(mailError) }
+        else { error = failure.localizedDescription }
     }
 }

@@ -34,37 +34,74 @@ struct ComposeView: View {
     @State private var importFile = false
     @State private var discard = false
     @State private var conflict: DraftConflict?
+    @State private var showCcBcc = false
+    @State private var showQuoted = false
+    @State private var savedAt: Date?
+
+    private var screenTitle: String {
+        let mode = target.mode.lowercased()
+        if mode.hasPrefix("reply") { return "Reply" }
+        if mode.hasPrefix("forward") { return "Forward" }
+        return "New message"
+    }
+
+    private var savedLabel: String? {
+        guard let savedAt else { return nil }
+        return "Saved " + savedAt.formatted(date: .omitted, time: .shortened)
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let error { Text(error).foregroundStyle(.red) }
-                if let notice { Text(notice).foregroundStyle(.secondary) }
-                if let conflict { conflictSection(conflict) }
-                if let draft, draft.cancellable {
-                    Section {
-                        Button("Undo send", systemImage: "arrow.uturn.backward", role: .destructive) {
-                            Task { await undoSend() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let error {
+                        Text(error).font(.system(size: 13)).foregroundStyle(Color.nmError)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                    }
+                    if let notice {
+                        Text(notice).font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                    }
+                    if let conflict { conflictSection(conflict) }
+                    if let draft, draft.cancellable {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button("Undo send", systemImage: "arrow.uturn.backward", role: .destructive) {
+                                Task { await undoSend() }
+                            }
+                            .disabled(busy)
+                            Text("The server waits briefly before sending. Undo returns the message to your drafts.")
+                                .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
                         }
-                        .disabled(busy)
-                    } footer: {
-                        Text("The server waits briefly before sending. Undo returns the message to your drafts.")
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                    }
+                    if let draft {
+                        editor(draft)
+                    } else if busy {
+                        ProgressView("Opening draft").padding(12)
+                    } else {
+                        Button("Open draft") { Task { await prepare() } }.padding(12)
                     }
                 }
-                if let draft {
-                    editor(draft)
-                } else if busy {
-                    ProgressView("Opening draft")
-                } else {
-                    Button("Open draft") { Task { await prepare() } }
-                }
             }
-            .listStyle(.plain)
-            .navigationTitle("Compose")
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.nmBackground)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let draft { bottomBar(draft) }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { Task { await saveAndClose() } }.disabled(busy)
+                    Button { Task { await saveAndClose() } } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("Close")
+                        .disabled(busy)
+                }
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text(screenTitle).font(.system(size: 16, weight: .semibold))
+                        if let savedLabel {
+                            Text(savedLabel).font(.system(size: 11)).foregroundStyle(Color.nmMuted)
+                        }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send") { Task { await review() } }
@@ -122,9 +159,25 @@ struct ComposeView: View {
         .interactiveDismissDisabled(busy || draft?.fields != savedFields)
     }
 
+    private func headerRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text(label)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.nmMuted)
+                    .frame(width: 52, alignment: .leading)
+                    .accessibilityHidden(true)
+                content()
+            }
+            .frame(minHeight: 40)
+            .padding(.horizontal, 12)
+            Rectangle().fill(Color.nmDivider).frame(height: 1)
+        }
+    }
+
     @ViewBuilder private func editor(_ draft: Draft) -> some View {
-        Group {
-            Group {
+        VStack(alignment: .leading, spacing: 0) {
+            headerRow("From") {
                 Picker("From account", selection: field(\.account, fallback: nil)) {
                     Text("Choose an account").tag(nil as String?)
                     ForEach(accounts) { account in
@@ -132,64 +185,154 @@ struct ComposeView: View {
                     }
                 }
                 .pickerStyle(.menu)
-                recipient(.to)
-                recipient(.cc)
-                recipient(.bcc)
-                if let contactError {
-                    Text(contactError).font(.footnote).foregroundStyle(.secondary)
-                }
+                .labelsHidden()
+                .accessibilityLabel("From account")
+                Spacer(minLength: 0)
+            }
+            recipient(.to, trailingButton: showCcBcc ? nil : "Cc/Bcc")
+            if showCcBcc {
+                recipient(.cc, trailingButton: nil)
+                recipient(.bcc, trailingButton: nil)
+            }
+            if let contactError {
+                Text(contactError).font(.footnote).foregroundStyle(Color.nmMuted)
+                    .padding(.horizontal, 12).padding(.vertical, 4)
+            }
+            headerRow("Subject") {
                 TextField("Subject", text: field(\.subject, fallback: ""))
-                    .font(.headline)
+                    .font(.system(size: 16, weight: .medium))
             }
-            Section {
-                Picker("Format", selection: field(\.bodyFormat, fallback: "plain")) {
-                    Text("Plain text").tag("plain")
-                    Text("Markdown").tag("markdown")
-                }
-                .pickerStyle(.menu)
-                TextEditor(text: field(\.body, fallback: ""))
+            bodyEditor(draft)
+            if !draft.attachments.isEmpty { attachmentChips(draft) }
+            HStack {
+                Button("Save draft") { Task { await perform { _ = try await save() } } }
+                Spacer()
+                Button("Discard draft", role: .destructive) { discard = true }
+            }
+            .font(.system(size: 14))
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            if !draft.editable {
+                Text("Delivery status: \(draft.status)")
+                    .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+                    .padding(.horizontal, 12)
+            }
+        }
+        .disabled(busy || conflict != nil || !draft.editable)
+        if !draft.editable {
+            Button("Refresh delivery status") { Task { await refreshStatus() } }
+                .disabled(busy)
+                .padding(12)
+        }
+    }
+
+    @ViewBuilder private func bodyEditor(_ draft: Draft) -> some View {
+        let full = field(\.body, fallback: "")
+        let parts = QuoteFold.split(draft.fields.body)
+        let folded = !parts.quoted.isEmpty && !showQuoted
+        VStack(alignment: .leading, spacing: 4) {
+            if folded {
+                TextEditor(text: Binding(
+                    get: { QuoteFold.split(full.wrappedValue).main },
+                    set: { newMain in
+                        let quoted = QuoteFold.split(full.wrappedValue).quoted
+                        full.wrappedValue = quoted.isEmpty ? newMain : newMain + "\n" + quoted
+                    }))
                     .accessibilityLabel("Message body")
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 200)
+                let count = parts.quoted.components(separatedBy: "\n").count
+                Button {
+                    showQuoted = true
+                } label: {
+                    Text("\u{203A} Show quoted text \u{00B7} \(count) lines")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.nmMuted)
+                }
+            } else {
+                TextEditor(text: full)
+                    .accessibilityLabel("Message body")
+                    .scrollContentBackground(.hidden)
                     .frame(minHeight: 280)
-                if let content { insertMenu(content, account: draft.fields.account) }
+                if !parts.quoted.isEmpty {
+                    Button {
+                        showQuoted = false
+                    } label: {
+                        Text("\u{2039} Hide quoted text")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.nmMuted)
+                    }
+                }
             }
-            Section("Attachments") {
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+    }
+
+    private func attachmentChips(_ draft: Draft) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
                 ForEach(draft.attachments) { item in
-                    HStack {
-                        Text(item.name)
-                        Spacer()
-                        Button("Remove", systemImage: "xmark.circle") {
+                    HStack(spacing: 4) {
+                        Image(systemName: "paperclip").font(.system(size: 12))
+                        Text(item.name).font(.system(size: 13)).lineLimit(1)
+                        Button {
                             Task {
                                 await perform {
                                     guard let current = try await save() else { return }
                                     setDraft(try await server.removeAttachment(item.index, from: current))
                                 }
                             }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 13))
                         }
-                        .labelStyle(.iconOnly)
+                        .accessibilityLabel("Remove \(item.name)")
                     }
+                    .foregroundStyle(Color.nmText)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Color.nmAccentSoft, in: Capsule())
                 }
-                Button("Attach file", systemImage: "paperclip") { importFile = true }
             }
-            Section {
-                Button("Save draft") { Task { await perform { _ = try await save() } } }
-                Button("Discard draft", role: .destructive) { discard = true }
-            }
-            if !draft.editable {
-                Text("Delivery status: \(draft.status)")
-            }
+            .padding(.horizontal, 12)
         }
+        .padding(.top, 6)
         .disabled(busy || conflict != nil || !draft.editable)
-        if !draft.editable {
-            Button("Refresh delivery status") { Task { await refreshStatus() } }.disabled(busy)
+    }
+
+    private func bottomBar(_ draft: Draft) -> some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Color.nmDivider).frame(height: 1)
+            HStack(spacing: 18) {
+                Button { importFile = true } label: { Image(systemName: "paperclip") }
+                    .accessibilityLabel("Attach file")
+                Menu {
+                    Picker("Format", selection: field(\.bodyFormat, fallback: "plain")) {
+                        Text("Plain text").tag("plain")
+                        Text("Markdown").tag("markdown")
+                    }
+                } label: {
+                    Image(systemName: "textformat")
+                }
+                .accessibilityLabel("Format")
+                if let content { insertMenu(content, account: draft.fields.account).labelStyle(.iconOnly) }
+                Spacer()
+            }
+            .font(.system(size: 18))
+            .foregroundStyle(Color.nmSecondary)
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .disabled(busy || conflict != nil || !draft.editable)
         }
+        .background(Color.nmPanel)
     }
 
     private func conflictSection(_ conflict: DraftConflict) -> some View {
-        Section {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader("This draft changed elsewhere")
             let changed = conflict.changedFields
             Text(changed.isEmpty
                  ? "The server has a newer version of this draft with the same text."
                  : "Changed on the server: \(changed.joined(separator: ", ")).")
+                .font(.system(size: 14))
             Button("Use the server version") {
                 setDraft(conflict.server)
                 self.conflict = nil
@@ -201,27 +344,56 @@ struct ComposeView: View {
                     Task { await keepLocalEdits(conflict) }
                 }
             }
-        } header: {
-            Text("This draft changed elsewhere")
-        } footer: {
             Text("Nothing is sent or overwritten until you choose.")
+                .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
         }
+        .padding(.horizontal, 12).padding(.bottom, 10)
+        .background(Color.nmWarnSoft)
         .disabled(busy)
     }
 
-    @ViewBuilder private func recipient(_ recipient: Recipient) -> some View {
+    @ViewBuilder private func recipient(_ recipient: Recipient, trailingButton: String?) -> some View {
         let binding = field(recipient.path, fallback: "")
-        HStack(spacing: 8) {
-            Text(recipient.rawValue)
-                .foregroundStyle(.secondary)
-                .frame(width: 36, alignment: .leading)
-                .accessibilityHidden(true)
-            TextField(recipient.rawValue, text: binding, prompt: Text(""))
-                .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .focused($activeRecipient, equals: recipient)
+        let input = RecipientInput(binding.wrappedValue)
+        let tokens = QuoteFold.recipientTokens(input.prefix)
+        headerRow(recipient.rawValue) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(tokens.enumerated()), id: \.offset) { entry in
+                        HStack(spacing: 4) {
+                            Text(entry.element).font(.system(size: 14)).lineLimit(1)
+                            Button {
+                                var kept = tokens
+                                kept.remove(at: entry.offset)
+                                if !input.query.isEmpty { kept.append(input.query) }
+                                binding.wrappedValue = kept.joined(separator: ", ")
+                            } label: {
+                                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+                            }
+                            .accessibilityLabel("Remove \(entry.element)")
+                        }
+                        .foregroundStyle(Color.nmText)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color.nmAccentSoft, in: Capsule())
+                    }
+                    TextField(recipient.rawValue, text: Binding(
+                        get: { input.query },
+                        set: { newValue in
+                            let glue = (input.prefix.isEmpty || input.prefix.hasSuffix(" ")) ? "" : " "
+                            binding.wrappedValue = input.prefix + glue + newValue
+                        }), prompt: Text(""))
+                        .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($activeRecipient, equals: recipient)
+                        .frame(minWidth: 120)
+                }
+            }
+            if let trailingButton {
+                Button(trailingButton) { showCcBcc = true }
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.nmMuted)
+            }
         }
         if activeRecipient == recipient, let contacts {
-            let input = RecipientInput(binding.wrappedValue)
             ForEach(input.matches(contacts), id: \.address) { match in
                 Button {
                     binding.wrappedValue = input.inserting(match.address)
@@ -231,6 +403,8 @@ struct ComposeView: View {
                         Text(match.name)
                         if match.name != match.address { Text(match.address).font(.caption) }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
                 }
             }
         }
@@ -294,6 +468,8 @@ struct ComposeView: View {
     private func setDraft(_ draft: Draft) {
         self.draft = draft
         savedFields = draft.fields
+        savedAt = Date()
+        if !draft.fields.cc.isEmpty || !draft.fields.bcc.isEmpty { showCcBcc = true }
         notice = draft.error
     }
 
@@ -385,6 +561,41 @@ struct ComposeView: View {
     }
 }
 
+/// Pure helpers for the compose screen.
+enum QuoteFold {
+    /// Splits a body at its first quoted line (starting with ">"). The attribution line
+    /// directly above it ("On ... wrote:") travels with the quote. `main + "\n" + quoted`
+    /// restores the original body when `quoted` is not empty.
+    static func split(_ body: String) -> (main: String, quoted: String) {
+        let lines = body.components(separatedBy: "\n")
+        guard var start = lines.firstIndex(where: { $0.hasPrefix(">") }) else { return (body, "") }
+        if start > 0, lines[start - 1].trimmingCharacters(in: .whitespaces).hasSuffix(":") { start -= 1 }
+        let main = lines[..<start].joined(separator: "\n")
+        let quoted = lines[start...].joined(separator: "\n")
+        return (main, quoted)
+    }
+
+    /// Splits a recipient list on commas outside double quotes.
+    static func recipientTokens(_ text: String) -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        var quoted = false
+        for character in text {
+            if character == "\"" { quoted.toggle() }
+            if character == "," && !quoted {
+                tokens.append(current)
+                current = ""
+            } else {
+                current.append(character)
+            }
+        }
+        tokens.append(current)
+        return tokens
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+}
+
 struct OutboxView: View {
     let server: MailServer
     let onEdit: (ComposeTarget) -> Void
@@ -408,10 +619,10 @@ struct OutboxView: View {
     var body: some View {
         Group {
             List {
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { Text(error).foregroundStyle(Color.nmError) }
                 if busy { ProgressView() }
                 if let receipt {
-                    Section("Delivery to review") {
+                    Section {
                         Text(receiptStatus ?? receipt.operationID)
                         Button("Check server status") {
                             Task { await perform { receiptStatus = try await server.reconcile(receipt) } }
@@ -427,54 +638,65 @@ struct OutboxView: View {
                                 }
                             }
                         }
+                    } header: {
+                        SectionHeader("Delivery to review")
                     }
                 }
                 let decisions = items.filter { $0.state == "uncertain" }
-                let others = items.filter { $0.state != "uncertain" }
+                let queued = items.filter { $0.state == "queued" }
+                let others = items.filter { $0.state != "uncertain" && $0.state != "queued" }
                 if !decisions.isEmpty {
                     Section {
                         ForEach(decisions) { item in
                             decisionCard(item)
                         }
                     } header: {
-                        Text("Needs your decision")
+                        SectionHeader("Needs your decision")
                     }
                 }
-                Section("Drafts") {
+                if !queued.isEmpty {
+                    Section {
+                        ForEach(queued) { item in
+                            queuedRow(item)
+                        }
+                    } header: {
+                        SectionHeader("Queued")
+                    }
+                }
+                if !others.isEmpty {
+                    Section {
+                        ForEach(others) { item in
+                            VStack(alignment: .leading, spacing: 3) {
+                                title(item)
+                                Text(item.state.capitalized)
+                                    .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+                                if let failure = item.error {
+                                    Text(failure).font(.system(size: 12)).foregroundStyle(Color.nmSecondary)
+                                }
+                                if item.state == "failed" {
+                                    Button("Review retry") { Task { await reviewRetry(item) } }
+                                        .disabled(receipt != nil)
+                                }
+                            }
+                        }
+                    } header: {
+                        SectionHeader("Deliveries")
+                    }
+                }
+                Section {
                     ForEach(drafts) { item in
                         Button {
                             dismiss()
                             onEdit(ComposeTarget(mode: "reopen", draftID: item.id))
                         } label: { title(item) }
                     }
-                }
-                Section("Deliveries") {
-                    ForEach(others) { item in
-                        VStack(alignment: .leading) {
-                            title(item)
-                            Text(item.state.capitalized).foregroundStyle(.secondary)
-                            if let failure = item.error { Text(failure).foregroundStyle(.secondary) }
-                            if item.state == "failed" {
-                                Button("Review retry") { Task { await reviewRetry(item) } }
-                                    .disabled(receipt != nil)
-                            }
-                            if item.state == "queued" {
-                                if cancellable.contains(item.id) {
-                                    Button("Undo send", role: .destructive) {
-                                        pendingCancellation = item
-                                        confirmCancel = true
-                                    }
-                                } else {
-                                    Text("Waiting to send. It will leave when its account is online; it can no longer be cancelled here.")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
+                } header: {
+                    SectionHeader("Drafts")
                 }
             }
+            .listStyle(.plain)
             .disabled(busy)
-            .navigationTitle("Outbox")
+            .navigationTitle("Drafts and outbox")
             .refreshable { await perform { try await load() } }
             .task { await perform { try await load() } }
             .alert(retryTitle, isPresented: $confirmRetry, presenting: retryItem) { item in
@@ -495,31 +717,68 @@ struct OutboxView: View {
         }
     }
 
-    private func decisionCard(_ item: OutboxItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func queuedRow(_ item: OutboxItem) -> some View {
+        HStack(alignment: .center, spacing: 8) {
             title(item)
-            Label("Uncertain", systemImage: "exclamationmark.triangle.fill")
-                .font(.caption.bold())
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.orange.opacity(0.15), in: Capsule())
+            Spacer(minLength: 4)
+            if cancellable.contains(item.id) {
+                Button("Undo") {
+                    pendingCancellation = item
+                    confirmCancel = true
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .buttonStyle(.borderless)
+            } else {
+                Text("Waiting to send")
+                    .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+            }
+        }
+    }
+
+    private func decisionCard(_ item: OutboxItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(item.subject.isEmpty ? "(No subject)" : item.subject)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.nmText)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("Uncertain")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.nmWarn)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .overlay(Capsule().stroke(Color.nmWarn, lineWidth: 1))
+            }
+            Text(item.to).font(.system(size: 13)).foregroundStyle(Color.nmSecondary).lineLimit(1)
             Text("The server could not confirm whether this message was delivered. Check your Sent folder before sending it again.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            if let failure = item.error { Text(failure).font(.footnote).foregroundStyle(.secondary) }
-            Button("Review retry") { Task { await reviewRetry(item) } }
+                .font(.system(size: 13))
+                .foregroundStyle(Color.nmText)
+            if let failure = item.error {
+                Text(failure).font(.system(size: 12)).foregroundStyle(Color.nmSecondary)
+            }
+            Button("Send again\u{2026}") { Task { await reviewRetry(item) } }
                 .buttonStyle(.borderedProminent)
+                .tint(Color.nmWarn)
                 .disabled(receipt != nil)
         }
-        .padding(.vertical, 6)
-        .listRowBackground(Color.orange.opacity(0.08))
+        .padding(12)
+        .background(Color.nmWarnSoft, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmWarn.opacity(0.5), lineWidth: 1))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     private func title(_ item: OutboxItem) -> some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(item.subject.isEmpty ? "(No subject)" : item.subject)
-            Text(item.to).font(.caption).foregroundStyle(.secondary)
+                .font(.system(size: 15))
+                .foregroundStyle(Color.nmText)
+                .lineLimit(1)
+            Text(item.to)
+                .font(.system(size: 13))
+                .foregroundStyle(Color.nmMuted)
+                .lineLimit(1)
         }
     }
 
