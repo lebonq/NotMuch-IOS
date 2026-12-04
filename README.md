@@ -6,7 +6,7 @@ Enter the server’s HTTPS address and pairing code, or tap **Scan pairing QR
 code** to fill both fields. Check the displayed server address, then tap
 **Pair and show mail**.
 
-The app shows the 20 most recent messages across the store. Pull down to
+The app shows the 20 most recent messages with colored tag badges. Pull down to
 refresh. The server session is saved in this device’s Keychain. Use
 **Disconnect** to remove the saved login from the app.
 

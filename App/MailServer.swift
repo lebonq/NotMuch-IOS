@@ -81,6 +81,17 @@ struct MailServer: Codable {
         }
     }
 
+    func tagColors() async throws -> [String: String] {
+        var request = URLRequest(url: origin.appending(path: "api/v1/preferences"))
+        request.setValue("\(Self.cookieName)=\(token)", forHTTPHeaderField: "Cookie")
+        let (data, response) = try await Self.send(request)
+        guard response.statusCode == 200 else { throw Self.responseError(response.statusCode) }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let preferences = try decoder.decode(TagPreferences.self, from: data)
+        return preferences.tagColors ?? preferences.customTags ?? [:]
+    }
+
     private static let transport: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -118,6 +129,11 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 private extension UInt8 {
     var isASCII: Bool { self < 128 }
     var asciiUppercase: UInt8 { (97...122).contains(self) ? self - 32 : self }
+}
+
+private struct TagPreferences: Decodable {
+    let tagColors: [String: String]?
+    let customTags: [String: String]?
 }
 
 struct MailPage: Decodable {

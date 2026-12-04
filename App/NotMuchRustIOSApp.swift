@@ -16,6 +16,8 @@ private struct InboxView: View {
     @State private var code = ""
     @State private var server: MailServer?
     @State private var page: MailPage?
+    @State private var tagColors: [String: String] = [:]
+    @State private var tagColorWarning = false
     @State private var error: String?
     @State private var busy = false
     @State private var restored = false
@@ -85,6 +87,10 @@ private struct InboxView: View {
     private func inbox(_ server: MailServer) -> some View {
         List {
             if let error { Text(error).foregroundStyle(.red) }
+            if tagColorWarning {
+                Text("Couldn’t load custom tag colors. Pull down to retry.")
+                    .foregroundStyle(.secondary)
+            }
             if let page {
                 if page.skipped > 0 {
                     Text("Unreadable messages in this page: \(page.skipped)")
@@ -102,6 +108,15 @@ private struct InboxView: View {
                             .fontWeight(message.tags.contains("unread") ? .semibold : .regular)
                         if let date = message.date {
                             Text(date).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if !message.tags.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 5) {
+                                    ForEach(message.tags, id: \.self) { tag in
+                                        TagBadge(name: tag, override: tagColors[tag])
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -150,10 +165,16 @@ private struct InboxView: View {
         error = nil
         do {
             page = try await server.recentMessages()
+            do {
+                tagColors = try await server.tagColors()
+                tagColorWarning = false
+            } catch {
+                tagColorWarning = true
+            }
         } catch let failure as MailError where failure.expired {
             // Clear the inbox even if deleting the local credential fails.
             self.server = nil
-            page = nil
+            clearInbox()
             do {
                 try SessionStore.clear()
                 error = failure.localizedDescription
@@ -168,8 +189,14 @@ private struct InboxView: View {
     private func disconnect() throws {
         try SessionStore.clear()
         server = nil
-        page = nil
+        clearInbox()
         error = nil
+    }
+
+    private func clearInbox() {
+        page = nil
+        tagColors = [:]
+        tagColorWarning = false
     }
 
     @MainActor private func openScanner() async {
