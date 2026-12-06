@@ -24,11 +24,16 @@ final class NotificationTests: XCTestCase {
     func testEachArrivalBecomesOneNotificationThatOpensItsThread() throws {
         let alerts = NotificationContract.alerts(for: try page(document([
             arrival("a@example.test"),
-            arrival("b@example.test", sender: " ", subject: ""),
+            arrival("b@example.test", sender: " ", subject: "Hello"),
             arrival("c@example.test", sender: "", subject: "")
         ])))
         XCTAssertEqual(alerts.map(\.title), ["Alex Morgan", "Unknown sender", "New mail"])
-        XCTAssertEqual(alerts.map(\.body), ["Plans", "(no subject)", "One new message"])
+        XCTAssertEqual(alerts.map(\.body), ["Plans", "Hello", "One new message"])
+        let untitled = NotificationContract.alerts(for: try page(document([arrival("d@example.test", subject: "")])))
+        XCTAssertEqual(untitled.map(\.body), ["(no subject)"])
+        let hidden = try page(document([arrival("e@example.test")]).replacingOccurrences(
+            of: "\"hide_content\":false", with: "\"hide_content\":true"))
+        XCTAssertEqual(NotificationContract.alerts(for: hidden).map(\.title), ["New mail"])
         XCTAssertEqual(alerts[0].identifier, "mail-a@example.test")
         XCTAssertEqual(alerts[0].threadId, "thread-a@example.test")
         XCTAssertEqual(alerts[0].messageId, "a@example.test")

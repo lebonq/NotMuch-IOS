@@ -56,7 +56,8 @@ enum NotificationContract {
             guard let id = arrival.messageId else { continue }
             let sender = arrival.sender.trimmingCharacters(in: .whitespacesAndNewlines)
             let subject = arrival.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-            let hidden = sender.isEmpty && subject.isEmpty
+            // Hidden content, or an arrival the server could not describe.
+            let hidden = page.hideContent || (sender.isEmpty && subject.isEmpty)
             alerts.append(MailAlert(
                 identifier: "mail-\(id)",
                 title: hidden ? "New mail" : (sender.isEmpty ? "Unknown sender" : sender),
