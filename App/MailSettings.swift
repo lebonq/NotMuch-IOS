@@ -114,6 +114,15 @@ struct MailSettings: View {
                 }
                 .listRowBackground(Color.nmPanel)
             }
+            Section(header: SectionHeader("Notifications")) {
+                NavigationLink {
+                    NotificationSettingsView(
+                        server: server, capabilities: capabilities, accounts: accounts,
+                        onSessionExpired: onSessionExpired
+                    )
+                } label: { settingsRow("Notifications", "New-mail alerts on this iPhone", "bell") }
+            }
+            .listRowBackground(Color.nmPanel)
             Section(header: SectionHeader("Mail organisation")) {
                 NavigationLink {
                     LabelManagementView(server: server, onChange: onChange, onSessionExpired: onSessionExpired)

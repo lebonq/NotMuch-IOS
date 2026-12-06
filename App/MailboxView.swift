@@ -10,6 +10,7 @@ struct MailboxView: View {
     let onSessionExpired: (MailError) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var notificationRouter = NotificationRouter.shared
     @State private var scope = SearchScope()
     /// The query being edited; it shows the active query, as the PWA search box does.
     @State private var searchText = "tag:inbox"
@@ -114,8 +115,19 @@ struct MailboxView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            await checkArrivals()
             if loadedPage >= 0 { await load(reset: true, preservePages: true) }
             await followRevisions()
+        }
+        .onReceive(notificationRouter.$target) { target in
+            // A tapped new-mail notification opens its conversation.
+            guard let target else { return }
+            // Consume the request outside this publisher callback.
+            Task { @MainActor in notificationRouter.target = nil }
+            showDrawer = false
+            composer = nil
+            tab = .mail
+            openedMessage = target.summary
         }
         .onChange(of: openedMessage == nil) { _, closed in
             // Without live updates the list would keep showing a message read in the reader as unread.
@@ -702,7 +714,7 @@ struct MailboxView: View {
     @MainActor private func followRevisions() async {
         while !Task.isCancelled {
             do {
-                try await server.watchRevisions { announced in
+                try await server.watchRevisions(newMail: { await checkArrivals() }) { announced in
                     liveWarning = nil
                     guard announced != revision else { return }
                     if loading { pendingRevision = announced }
@@ -718,6 +730,15 @@ struct MailboxView: View {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
+    }
+
+    /// Posts a notification for each new message the server announced since the last check.
+    /// Failures are kept for the notification settings screen.
+    @MainActor private func checkArrivals() async {
+        #if DEBUG
+        if UIFixtureMode.isActive { return }
+        #endif
+        _ = try? await MailNotifier.shared.check(server)
     }
 
     @MainActor private func present(_ failure: Error) {

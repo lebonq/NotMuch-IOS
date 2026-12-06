@@ -2,12 +2,20 @@ import SwiftUI
 
 @main
 struct NotMuchRustIOSApp: App {
+    @UIApplicationDelegateAdaptor(MailAppDelegate.self) private var delegate
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("mail-appearance") private var theme = "system"
 
     var body: some Scene {
         WindowGroup {
             InboxView()
                 .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { MailBackgroundRefresh.schedule() }
+        }
+        .backgroundTask(.appRefresh(NotificationContract.refreshTask)) {
+            await MailBackgroundRefresh.run()
         }
     }
 }
@@ -57,6 +65,7 @@ private struct InboxView: View {
         catch let failure as MailError where failure.expired {}
         catch { notice = "Server sign-out could not be confirmed. This iPhone was disconnected. \(error.localizedDescription)" }
         try SessionStore.clear()
+        await MailNotifier.shared.forget()
         self.server = nil
         self.error = notice
         do { try await ConversationCache.shared.invalidate(session: server.token) }

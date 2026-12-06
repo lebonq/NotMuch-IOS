@@ -6,11 +6,15 @@ targets:
   NotMuchRustIOS:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - path: App
+        excludes: [Info.plist]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.notmuchrust.ios
         GENERATE_INFOPLIST_FILE: YES
+        # Background App Refresh keys; merged with the generated Info.plist.
+        INFOPLIST_FILE: App/Info.plist
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_CFBundleDisplayName: NotMuch Rust
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
