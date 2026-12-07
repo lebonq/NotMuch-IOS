@@ -265,6 +265,7 @@ struct MailboxView: View {
                 ForEach(group.items) { row in
                     mailRow(row)
                         .listRowBackground(Color.nmBackground)
+                        .onAppear { prefetch(after: row) }
                 }
             }
             if loading {
@@ -689,6 +690,14 @@ struct MailboxView: View {
             guard current() else { return }
             present(error)
         }
+    }
+
+    /// Starts loading the next page while the last rows are still ahead, so scrolling never
+    /// stops at the end of the list.
+    @MainActor private func prefetch(after row: MailboxRow) {
+        guard hasMore, !loading, error == nil,
+              rows.suffix(MailboxPrefetch.distance).contains(where: { $0.id == row.id }) else { return }
+        Task { await load(reset: false) }
     }
 
     @MainActor private func show(_ results: PagedResults) {

@@ -54,3 +54,8 @@ struct PagedResults {
         }
     }
 }
+
+/// How many rows before the end of a mail list the next page starts loading.
+enum MailboxPrefetch {
+    static let distance = 25
+}
