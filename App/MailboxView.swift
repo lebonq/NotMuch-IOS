@@ -41,7 +41,10 @@ struct MailboxView: View {
     @State private var labels: [String]?
     @State private var showLabels = false
     @State private var composer: ComposeTarget?
-    @State private var showOfflineCopies = false
+    /// The server could not be reached: `rows` come from mail saved on this iPhone.
+    @State private var offline = false
+    /// Saved conversations behind the offline rows, by thread ID, opened without the server.
+    @State private var savedConversations: [String: MailConversation] = [:]
     @State private var tab = MailTab.mail
     @State private var openedMessage: MailSummary?
     @State private var showDrawer = false
@@ -57,7 +60,8 @@ struct MailboxView: View {
         return capabilities.permissions.contains("compose") && capabilities.features.contains("durable_compose")
     }
 
-    private var canWrite: Bool { capabilities?.permissions.contains("mail_write") == true }
+    /// Changes need the server, so saved mail shown offline is read-only.
+    private var canWrite: Bool { !offline && capabilities?.permissions.contains("mail_write") == true }
     /// The closest loaded row in `step` direction that belongs to another conversation.
     private func neighbour(of message: MailSummary, step: Int) -> MailSummary? {
         guard let start = rows.firstIndex(where: { $0.id == message.id }) else { return nil }
@@ -114,7 +118,7 @@ struct MailboxView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
-            if loadedPage >= 0 { await load(reset: true, preservePages: true) }
+            if loadedPage >= 0 || offline { await load(reset: true, preservePages: true) }
             await followRevisions()
         }
         .onChange(of: openedMessage == nil) { _, closed in
@@ -139,6 +143,7 @@ struct MailboxView: View {
 
     private var syncState: (text: String, ok: Bool) {
         if let error { return (error, false) }
+        if offline { return (loading ? "connecting\u{2026}" : "offline \u{00B7} saved on this iPhone", loading) }
         if liveWarning != nil { return ("offline", false) }
         if loading { return ("syncing\u{2026}", true) }
         if let lastSync { return ("synced " + lastSync.formatted(date: .omitted, time: .shortened), true) }
@@ -189,7 +194,7 @@ struct MailboxView: View {
 
     /// Leading strip that opens the drawer; only on the inbox root so pushed screens keep the back swipe.
     @ViewBuilder private var edgeStrip: some View {
-        if !showDrawer, openedMessage == nil, !showOutbox, !showOfflineCopies {
+        if !showDrawer, openedMessage == nil, !showOutbox {
             Color.clear
                 .frame(width: 20)
                 .frame(maxHeight: .infinity)
@@ -248,7 +253,11 @@ struct MailboxView: View {
                 Text(catalogError).foregroundStyle(.red)
                 Button("Reload mailboxes") { Task { await loadCatalog() } }
             }
-            if let liveWarning {
+            if offline && !loading {
+                Text("No connection to the server. Showing mail saved on this iPhone; pull down to retry.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .listRowBackground(Color.nmBackground)
+            } else if let liveWarning {
                 Text(liveWarning).font(.footnote).foregroundStyle(.secondary)
             }
             if skipped > 0 {
@@ -264,7 +273,16 @@ struct MailboxView: View {
                         .listRowBackground(Color.nmBackground)
                 }
             }
-            if loading {
+            if loading && rows.isEmpty {
+                ProgressView("Loading mail")
+            } else if offline {
+                if rows.isEmpty {
+                    ContentUnavailableView(
+                        "No saved mail here", systemImage: "icloud.slash",
+                        description: Text("Mail you open or download in Settings › Offline mail shows here without a connection.")
+                    )
+                }
+            } else if loading {
                 ProgressView("Loading mail")
             } else if hasMore && error == nil {
                 // Infinite scroll: the next page loads as soon as the end of the list shows.
@@ -291,6 +309,7 @@ struct MailboxView: View {
                 onCompose: canCompose ? { mode, id in
                     composer = ComposeTarget(mode: mode, messageID: id, account: scope.account)
                 } : nil,
+                cached: offline ? savedConversations[message.threadId] : nil,
                 preferences: readerPreferences, canWrite: canWrite, durable: durable,
                 canMove: capabilities?.features.contains("physical_operations") == true,
                 onPrevious: neighbour(of: message, step: -1) == nil ? nil : {
@@ -307,10 +326,6 @@ struct MailboxView: View {
         .navigationDestination(isPresented: $showOutbox) {
             OutboxView(server: server, onEdit: { composer = $0 }, onSessionExpired: onSessionExpired)
         }
-        .navigationDestination(isPresented: $showOfflineCopies) {
-            OfflineCopiesView(server: server, tagColors: tagColors)
-        }
-
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button {
@@ -403,7 +418,6 @@ struct MailboxView: View {
                 }
             }
             Button("Settings", systemImage: "gearshape") { tab = .settings }
-            Button("Offline copies", systemImage: "tray") { showOfflineCopies = true }
             Button("Disconnect", role: .destructive) {
                 Task {
                     disconnecting = true
@@ -605,6 +619,9 @@ struct MailboxView: View {
 
     @MainActor private func loadCatalog() async {
         catalogError = nil
+        if mailboxes.isEmpty, accounts.isEmpty, let saved = await ConversationCache.shared.catalog(session: server.token) {
+            apply(saved)
+        }
         do {
             let available: MailCapabilities = try await server.get(["capabilities"])
             guard available.apiVersion == 1, available.schemaVersion == 1,
@@ -630,10 +647,29 @@ struct MailboxView: View {
             } else {
                 folders = []
             }
+            let catalog = OfflineCatalog(
+                accounts: newAccounts.map(\.name), mailboxes: newMailboxes, folders: folders,
+                tagColors: newColors, reader: newPreferences.reader
+            )
+            try? await ConversationCache.shared.storeCatalog(catalog, session: server.token)
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
-            else if !Task.isCancelled { catalogError = error.localizedDescription }
+            else if Task.isCancelled { return }
+            else if OfflineMailbox.isUnreachable(error), let saved = await ConversationCache.shared.catalog(session: server.token) {
+                // Offline: keep the mailboxes saved from the last connection instead of an error.
+                if mailboxes.isEmpty { apply(saved) }
+            } else {
+                catalogError = error.localizedDescription
+            }
         }
+    }
+
+    @MainActor private func apply(_ catalog: OfflineCatalog) {
+        accounts = catalog.accounts.map { AccountSummary(name: $0) }
+        mailboxes = catalog.mailboxes
+        folders = catalog.folders
+        tagColors = catalog.tagColors
+        readerPreferences = catalog.reader
     }
 
     /// Loads the first page (`reset`), reloads every loaded page (`preservePages`) or
@@ -650,6 +686,10 @@ struct MailboxView: View {
         error = nil
         defer { if generation == requestGeneration { loading = false } }
         let current = { !Task.isCancelled && generation == requestGeneration && scope == requestedScope }
+        if reset && rows.isEmpty {
+            // Show saved mail at once; the server's answer replaces it when it arrives.
+            Task { await showSaved(requestedScope, generation: requestGeneration, prefill: true) }
+        }
         do {
             guard requestedScope.query.utf8.count <= (capabilities?.limits.queryBytes ?? 8192) else {
                 throw MailError("The search expression is too long.")
@@ -684,11 +724,46 @@ struct MailboxView: View {
             throw MailError("Mail kept changing while loading. Pull down to refresh.")
         } catch {
             guard current() else { return }
-            present(error)
+            if reset, OfflineMailbox.isUnreachable(error) {
+                await showSaved(requestedScope, generation: requestGeneration, prefill: false)
+            } else {
+                present(error)
+            }
         }
     }
 
+    /// Lists the conversations saved on this iPhone that belong to `requested`: those the
+    /// saved copy matches, and those the server listed for this view when it was reachable.
+    @MainActor private func showSaved(_ requested: SearchScope, generation requestGeneration: Int, prefill: Bool) async {
+        let session = server.token
+        let saved = try? await ConversationCache.shared.saved(session: session)
+        let remembered = await ConversationCache.shared.remembered(key: OfflineMailbox.key(requested), session: session)
+        guard !Task.isCancelled, generation == requestGeneration, scope == requested else { return }
+        // A prefill never replaces what the server already answered.
+        if prefill, !loading || pages != nil || !rows.isEmpty { return }
+        let conversations = saved?.conversations ?? []
+        if prefill, conversations.isEmpty { return }
+        savedConversations = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        rows = OfflineMailbox.rows(conversations, scope: requested, remembered: remembered)
+        pages = nil
+        revision = nil
+        loadedPage = -1
+        hasMore = false
+        skipped = saved?.unreadable ?? 0
+        selecting = false
+        selection = []
+        offline = true
+        error = nil
+    }
+
     @MainActor private func show(_ results: PagedResults) {
+        offline = false
+        savedConversations = [:]
+        let listing = OfflineMailbox.remembered(results.rows)
+        let complete = !results.hasMore
+        let key = OfflineMailbox.key(scope)
+        let session = server.token
+        Task { try? await ConversationCache.shared.remember(listing: listing, complete: complete, key: key, session: session) }
         pages = results
         rows = results.rows
         selection.formIntersection(results.rows.map(\.id))

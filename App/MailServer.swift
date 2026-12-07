@@ -264,12 +264,12 @@ struct ThreadStats: Decodable, Identifiable {
     var id: String { threadId }
 }
 
-struct AccountSummary: Decodable, Identifiable {
+struct AccountSummary: Codable, Identifiable {
     let name: String
     var id: String { name }
 }
 
-struct Mailbox: Decodable, Identifiable {
+struct Mailbox: Codable, Identifiable {
     let name: String
     let query: String
     var id: String { name }

@@ -81,10 +81,7 @@ struct OfflineSettingsView: View {
                 }
                 Button("Clear offline mail", role: .destructive) { confirmClear = true }
                     .buttonStyle(.bordered)
-                NavigationLink("Saved conversations") {
-                    OfflineCopiesView(server: server, tagColors: tagColors)
-                }
-                Text("Only this iPhone. The server keeps every message.")
+                Text("Saved mail shows in your mailboxes when the server can’t be reached. Only this iPhone; the server keeps every message.")
                     .font(.footnote).foregroundStyle(Color.nmMuted)
             }
             .listRowBackground(Color.nmPanel)
