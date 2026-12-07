@@ -82,13 +82,18 @@ produce the same IPA in `dist/`.
 
 ## Comparing screens with the PWA
 
-Every push to a `feat/` branch runs **Test iPhone app**, unit tests only.
-Screenshots are not systematic: start the workflow by hand
-(`gh workflow run test-ios.yml --ref <branch>`) and, once the unit tests
-pass, its screenshots job publishes the `iphone-screenshots` artifact: each main
-screen in light and dark appearance, rendered by a Debug build from `UITests/Fixtures/mail.json`. This
-disposable fixture data replaces the server, so no session or real mail is
-involved. To capture the PWA with the same data and pair the two sets
+Pushes to `feat/` branches and pull requests run the iPhone unit tests. To also
+capture screens, manually run **Test iPhone app**. The workflow reuses the unit
+test build for screenshots and publishes the `iphone-screenshots` artifact after
+capture. It renders each screen in light and dark from the disposable data in
+`UITests/Fixtures/mail.json`.
+
+```sh
+gh workflow run test-ios.yml --ref <branch>                    # all screens
+gh workflow run test-ios.yml --ref <branch> -f screens=search  # Search results and tag:, from:, to: suggestions
+```
+
+To capture the PWA with the same data and pair the two sets
 side by side, run:
 
 ```sh

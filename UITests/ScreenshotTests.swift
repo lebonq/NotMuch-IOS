@@ -55,8 +55,12 @@ final class ScreenshotTests: XCTestCase {
                     } else {
                         XCTAssertTrue(element("Studio North", in: app).waitForExistence(timeout: 15), "Inbox did not load")
                     }
-                    try open(screen, in: app)
-                    capture("\(theme)-\(screen.rawValue)")
+                    if screen == .search {
+                        captureSearch(in: app, theme: theme)
+                    } else {
+                        try open(screen, in: app)
+                        capture("\(theme)-\(screen.rawValue)")
+                    }
                 }
             }
         }
@@ -111,12 +115,7 @@ final class ScreenshotTests: XCTestCase {
         case .connect:
             XCTAssertTrue(app.textFields["Server address"].waitForExistence(timeout: 5))
         case .search:
-            app.tabBars.buttons["Search"].tap()
-            let field = app.textFields["Notmuch query"]
-            XCTAssertTrue(field.waitForExistence(timeout: 10), "Query field missing")
-            field.tap()
-            field.typeText("tag:project\n")
-            XCTAssertTrue(element("Studio North", in: app).waitForExistence(timeout: 10), "No search result")
+            preconditionFailure("Search states share a capture session")
         case .drawer:
             app.buttons["Mailboxes and accounts"].tap()
             XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
@@ -174,8 +173,54 @@ final class ScreenshotTests: XCTestCase {
             try openSettingsLink("Moves to review", in: app)
             XCTAssertTrue(element("No moves to review.", in: app).waitForExistence(timeout: 10))
         }
-        // Let sheets, menus and navigation transitions finish before capturing.
-        Thread.sleep(forTimeInterval: 1.2)
+    }
+
+    private func captureSearch(in app: XCUIApplication, theme: String) {
+        app.tabBars.buttons["Search"].tap()
+        let field = app.textFields["Notmuch query"]
+        guard field.waitForExistence(timeout: 10) else {
+            XCTFail("Search query field missing")
+            return
+        }
+
+        guard app.staticTexts["SAVED SEARCHES"].waitForExistence(timeout: 10) else {
+            XCTFail("Search context did not load")
+            return
+        }
+
+        let suggestions = [
+            ("searchTags", "tag:", "LABELS · 6"),
+            ("searchFrom", "from:", "RECEIVED FROM · 2"),
+            ("searchTo", "to:", "SENT TO · 2"),
+        ]
+        for (screen, query, heading) in suggestions {
+            enterSearch(query, in: field, app: app)
+            guard app.staticTexts[heading].waitForExistence(timeout: 5) else {
+                XCTFail("Search suggestions missing for \(query)")
+                continue
+            }
+            if screen != "searchTags",
+               !app.staticTexts["CONTACTS · 2"].waitForExistence(timeout: 5) {
+                XCTFail("Address book suggestions missing for \(query)")
+                continue
+            }
+            capture("\(theme)-\(screen)")
+        }
+
+        // Finish the tag token before submitting so the results replace suggestions.
+        enterSearch("tag:project \n", in: field, app: app)
+        guard app.buttons["Save as folder"].waitForExistence(timeout: 10) else {
+            XCTFail("Search results did not load")
+            return
+        }
+        capture("\(theme)-search")
+    }
+
+    private func enterSearch(_ text: String, in field: XCUIElement, app: XCUIApplication) {
+        let clear = app.buttons["Clear query"]
+        if clear.exists { clear.tap() }
+        field.tap()
+        field.typeText(text)
     }
 
     /// Reader → "Message actions" menu → the named item.

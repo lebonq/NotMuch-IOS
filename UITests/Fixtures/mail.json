@@ -18,7 +18,8 @@
      "smart_folders",
      "logical_replay",
      "physical_operations",
-     "contact_book"
+     "contact_book",
+     "correspondents"
     ],
     "actions": [
      "archive",
@@ -452,6 +453,36 @@
    },
    "headers": {
     "ETag": "\"contacts-v1\""
+   }
+  },
+  "POST /correspondents": {
+   "json": {
+    "correspondents": [
+     {
+      "name": "Studio North",
+      "address": "studio@example.test",
+      "count": 12,
+      "last": 1794990000
+     },
+     {
+      "name": "Camille Laurent",
+      "address": "camille@example.test",
+      "count": 8,
+      "last": 1794990000
+     },
+     {
+      "name": "Build Service",
+      "address": "builds@example.test",
+      "count": 6,
+      "last": 1794903600
+     },
+     {
+      "name": "Project Team",
+      "address": "team@work.example.test",
+      "count": 4,
+      "last": 1794817200
+     }
+    ]
    }
   },
   "GET /sync/status": {
