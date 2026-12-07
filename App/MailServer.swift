@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import os
 
 struct MailServer: Codable {
     static let cookieName = "__Host-notmuch-session"
@@ -387,6 +388,18 @@ struct MailError: LocalizedError {
     }
 }
 
+enum KeychainReadOutcome: Equatable {
+    case found, empty, failure
+
+    static func classify(_ status: OSStatus) -> KeychainReadOutcome {
+        switch status {
+        case errSecSuccess: return .found
+        case errSecItemNotFound, errSecMissingEntitlement: return .empty
+        default: return .failure
+        }
+    }
+}
+
 enum SessionStore {
     private static let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
@@ -399,8 +412,16 @@ enum SessionStore {
         request[kSecReturnData as String] = true
         var item: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        try check(status)
+        switch KeychainReadOutcome.classify(status) {
+        case .empty:
+            if status == errSecMissingEntitlement {
+                Logger(subsystem: "org.notmuchrust.ios", category: "keychain")
+                    .notice("Keychain unavailable (missing entitlement, \(status)); treating as no saved session.")
+            }
+            return nil
+        case .failure: try check(status)
+        case .found: break
+        }
         guard let data = item as? Data else { throw MailError("The saved session could not be read.") }
         return try JSONDecoder().decode(MailServer.self, from: data)
     }
