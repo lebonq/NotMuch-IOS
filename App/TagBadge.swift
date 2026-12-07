@@ -20,6 +20,8 @@ struct TagBadge: View {
             .background(Color(red: red, green: green, blue: blue), in: Capsule())
     }
 
+    var resolvedColor: UInt32 { configuredColor ?? generatedColor }
+
     private var configuredColor: UInt32? {
         guard let override else { return nil }
         let hex = override.hasPrefix("#") ? override.dropFirst() : override[...]

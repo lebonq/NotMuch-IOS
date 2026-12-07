@@ -90,10 +90,28 @@ struct SearchView: View {
     @ObservedObject private var journal = OfflineJournal.shared
     @State private var savedConversations: [String: MailConversation] = [:]
     @State private var savedAnything = false
+    @State private var knownLabels: [String] = []
+    @State private var labelCounts: [String: Int] = [:]
+    @FocusState private var fieldFocused: Bool
 
     private static let operators = [
         "from:", "to:", "tag:", "date:", "subject:", "has:attachment", "is:unread",
     ]
+
+    private var activeToken: TagSuggestions.Token? { TagSuggestions.activeToken(in: query) }
+    private var suggestions: TagSuggestions.Result? {
+        guard let token = activeToken else { return nil }
+        let names = knownLabels.isEmpty ? Array(tagColors.keys) : knownLabels
+        return TagSuggestions.rank(names: names, counts: labelCounts, prefix: token.prefix)
+    }
+
+    private func dot(_ name: String) -> Color { TagBadge(name: name, override: tagColors[name]).swatch }
+
+    private func accept(_ name: String) {
+        guard let token = activeToken else { return }
+        query = TagSuggestions.replace(token, in: query, with: name)
+        fieldFocused = true
+    }
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var showingResults: Bool { results != nil || offlineRows != nil }
@@ -116,35 +134,11 @@ struct SearchView: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 2, trailing: 14))
                     .listRowBackground(Color.nmBackground)
-                ChipFlow {
-                    ForEach(Self.operators, id: \.self) { op in
-                        Button {
-                            query = SearchQuery.insert(op, into: query)
-                        } label: {
-                            Text(op)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(Color.nmSecondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(Color.nmRaised, in: Capsule())
-                                .overlay(Capsule().stroke(Color.nmLine, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
-                .listRowBackground(Color.nmBackground)
-                if let error {
-                    Text(error).foregroundStyle(.red)
-                }
-                if let notice {
-                    Text(notice).font(.footnote).foregroundStyle(Color.nmMuted)
-                }
-                if showingResults {
-                    resultsSection
+                if let suggestions {
+                    suggestionRows(suggestions)
                 } else {
-                    idleSections
+                    operatorChips
+                    messages
                 }
             }
             .listStyle(.plain)
@@ -154,6 +148,29 @@ struct SearchView: View {
             .nmScreenBackground()
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    if let suggestions, !suggestions.items.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(suggestions.items.prefix(TagSuggestions.accessoryCount), id: \.name) { item in
+                                    Button { accept(item.name) } label: {
+                                        HStack(spacing: 5) {
+                                            Circle().fill(dot(item.name)).frame(width: 8, height: 8)
+                                            Text(item.name).font(.system(size: 13)).foregroundStyle(Color.nmText)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.nmRaised, in: Capsule())
+                                        .overlay(Capsule().stroke(Color.nmLine, lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             .navigationDestination(item: $opened) { message in
                 ConversationReader(
                     server: server, selected: message, tagColors: tagColors,
@@ -175,6 +192,7 @@ struct SearchView: View {
             .task {
                 recent = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
                 await loadContext()
+                await loadLabels()
             }
             .onChange(of: journal.entries) { _, _ in
                 // A label changed offline can move a saved message in or out of the results.
@@ -188,6 +206,72 @@ struct SearchView: View {
         }
     }
 
+    @ViewBuilder private var messages: some View {
+        if let error {
+            Text(error).foregroundStyle(.red)
+        }
+        if let notice {
+            Text(notice).font(.footnote).foregroundStyle(Color.nmMuted)
+        }
+        if showingResults {
+            resultsSection
+        } else {
+            idleSections
+        }
+    }
+
+    @ViewBuilder private func suggestionRows(_ result: TagSuggestions.Result) -> some View {
+        SectionHeader(TagSuggestions.header(result))
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.nmBackground)
+        let prefix = activeToken?.prefix ?? ""
+        ForEach(result.items, id: \.name) { item in
+            Button { accept(item.name) } label: {
+                HStack(spacing: 10) {
+                    Circle().fill(dot(item.name)).frame(width: 11, height: 11)
+                    Text(TagSuggestions.highlighted(item.name, prefix: prefix))
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color.nmText)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if item.count > 0 {
+                        Text("\(item.count)")
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(Color.nmMuted)
+                    }
+                }
+                .frame(height: 38)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14))
+            .listRowBackground(Color.nmBackground)
+        }
+    }
+
+    @ViewBuilder private var operatorChips: some View {
+                ChipFlow {
+                    ForEach(Self.operators, id: \.self) { op in
+                        Button {
+                            query = SearchQuery.insert(op, into: query)
+                        } label: {
+                            Text(op)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(Color.nmSecondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(Color.nmRaised, in: Capsule())
+                                .overlay(Capsule().stroke(Color.nmLine, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
+                .listRowBackground(Color.nmBackground)
+    }
+
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(Color.nmMuted)
@@ -197,6 +281,7 @@ struct SearchView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .accessibilityLabel("Notmuch query")
+                .focused($fieldFocused)
                 .onSubmit { Task { await run(query) } }
             if !query.isEmpty {
                 Button {
@@ -391,6 +476,23 @@ struct SearchView: View {
                 // Offline: what the server allowed last time, so saved mail can still be labelled.
                 capabilities = await ConversationCache.shared.catalog(session: server.token)?.capabilities
             }
+        }
+    }
+
+    /// Label names and message counts for autocomplete. Failures leave counts at zero.
+    @MainActor private func loadLabels() async {
+        do {
+            let names: [String] = try await server.get(["tags"])
+            knownLabels = names
+            var next: [String: Int] = [:]
+            for body in try TagSuggestions.countsBodies(names: names) {
+                let (data, _) = try await server.request(["search", "metadata"], method: "POST", body: body)
+                let counts = try MailServer.decode(TagSuggestions.LabelCounts.self, from: data)
+                for entry in counts.labels { if let total = entry.total { next[entry.name] = total } }
+            }
+            labelCounts = next
+        } catch {
+            if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
         }
     }
 
