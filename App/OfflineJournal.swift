@@ -134,7 +134,7 @@ final class OfflineJournal: ObservableObject {
     }
 
     /// The labels an action is expected to change; the server's configuration decides.
-    static func effect(path: [String], add: [String], remove: [String]) -> (add: [String], remove: [String]) {
+    nonisolated static func effect(path: [String], add: [String], remove: [String]) -> (add: [String], remove: [String]) {
         guard path.first == "actions", path.count == 2, let action = MailAction(rawValue: path[1]) else {
             return (add, remove)
         }
