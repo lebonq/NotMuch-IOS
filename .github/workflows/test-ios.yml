@@ -24,7 +24,8 @@ jobs:
             -destination "id=$simulator" -only-testing:NotMuchRustIOSTests CODE_SIGNING_ALLOWED=NO test
 
   screenshots:
-    # Capture screens only once the unit tests have passed.
+    # Not systematic: capture screens only on a manual run, once the unit tests have passed.
+    if: github.event_name == 'workflow_dispatch'
     needs: test
     runs-on: macos-26
     timeout-minutes: 30
