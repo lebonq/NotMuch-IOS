@@ -55,4 +55,21 @@ struct InitialsAvatar: View {
             .background(Color.accentColor.opacity(dimmed ? 0.08 : 0.16), in: Circle())
             .accessibilityHidden(true)
     }
+
+    /// "To: Alex, Sam · Cc: Robin": display names only, so the folded line stays short.
+    static func recipientSummary(to: [String], cc: [String]) -> String {
+        var parts: [String] = []
+        if !to.isEmpty { parts.append("To: " + to.map(displayName).joined(separator: ", ")) }
+        if !cc.isEmpty { parts.append("Cc: " + cc.map(displayName).joined(separator: ", ")) }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    /// "Alex Martin <alex@example.test>" -> "Alex Martin"; a bare address stays as it is.
+    static func displayName(_ address: String) -> String {
+        let trimmed = address.trimmingCharacters(in: .whitespaces)
+        guard let open = trimmed.firstIndex(of: "<") else { return trimmed }
+        let name = trimmed[..<open].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+        if !name.isEmpty { return name }
+        return trimmed[trimmed.index(after: open)...].trimmingCharacters(in: CharacterSet(charactersIn: "> "))
+    }
 }

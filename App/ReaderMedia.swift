@@ -114,7 +114,7 @@ private struct IsolatedMailWebView: UIViewRepresentable {
     static let handlerName = "mailLayout"
     /// Runs in the app's own content world, so it still executes while page scripts are disabled.
     /// A document wider than the view (newsletter tables) is zoomed down to fit with no side padding
-    /// so its own backgrounds reach the edges; other mails keep the text margin.
+    /// so its own backgrounds reach the edges; other mails always keep a 14 px text margin.
     static let fitScript = """
     (function () {
       var viewWidth = 0;
@@ -125,11 +125,16 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         body.style.setProperty('padding', '0', 'important');
         body.style.setProperty('margin', '0', 'important');
         var available = viewWidth || window.innerWidth, needed = root.scrollWidth;
-        if (needed > available + 1) {
+        if (needed > available * 1.04) {
           root.style.setProperty('zoom', String(available / needed));
         } else {
-          body.style.removeProperty('padding');
-          body.style.removeProperty('margin');
+          // Text mail: the margin wins over the mail's own body styles, and a few stray
+          // pixels of overflow are zoomed away instead of dropping the margin.
+          body.style.setProperty('padding', '0 14px', 'important');
+          needed = root.scrollWidth;
+          if (needed > available + 1) {
+            root.style.setProperty('zoom', String(available / needed));
+          }
         }
         window.webkit.messageHandlers.mailLayout.postMessage(needed);
       }

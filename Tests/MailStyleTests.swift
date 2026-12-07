@@ -22,4 +22,16 @@ final class MailStyleTests: XCTestCase {
         XCTAssertEqual(MailStyle.listDate("2026-12-03T10:00:00+00:00", now: now), "Yesterday")
         XCTAssertEqual(MailStyle.listDate(nil), "")
     }
+
+    func testRecipientSummaryKeepsNamesOnly() {
+        XCTAssertEqual(MailStyle.displayName("Alex Martin <alex@example.test>"), "Alex Martin")
+        XCTAssertEqual(MailStyle.displayName("\"Sam\" <sam@example.test>"), "Sam")
+        XCTAssertEqual(MailStyle.displayName("<robin@example.test>"), "robin@example.test")
+        XCTAssertEqual(MailStyle.displayName("robin@example.test"), "robin@example.test")
+        XCTAssertEqual(
+            MailStyle.recipientSummary(to: ["Alex <a@example.test>", "b@example.test"], cc: ["Robin <r@example.test>"]),
+            "To: Alex, b@example.test \u{00B7} Cc: Robin"
+        )
+        XCTAssertEqual(MailStyle.recipientSummary(to: [], cc: ["Robin <r@example.test>"]), "Cc: Robin")
+    }
 }

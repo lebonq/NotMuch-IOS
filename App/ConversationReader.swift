@@ -458,6 +458,7 @@ private struct ReaderCard: View {
     /// Indices of this message's attachments saved on this iPhone.
     @State private var savedAttachments: Set<Int> = []
     @State private var attachmentsExpanded = false
+    @State private var recipientsExpanded = false
 
     init(
         server: MailServer, message: OpenedMail, tagColors: [String: String],
@@ -688,14 +689,34 @@ private struct ReaderCard: View {
         return summary.sender.isEmpty ? "Unknown sender" : summary.sender
     }
 
+    /// One tap shows every address in full; another tap folds them back to a single line of names.
     @ViewBuilder private var recipients: some View {
-        if !message.details.to.isEmpty {
-            Text("To: \(message.details.to.joined(separator: ", "))")
+        let to = message.details.to, cc = message.details.cc
+        if !to.isEmpty || !cc.isEmpty {
+            Button {
+                recipientsExpanded.toggle()
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if recipientsExpanded {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !to.isEmpty { Text("To: \(to.joined(separator: ", "))") }
+                            if !cc.isEmpty { Text("Cc: \(cc.joined(separator: ", "))") }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(MailStyle.recipientSummary(to: to, cc: cc))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Image(systemName: recipientsExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.nmFaint)
+                }
                 .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
-        }
-        if !message.details.cc.isEmpty {
-            Text("Cc: \(message.details.cc.joined(separator: ", "))")
-                .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(recipientsExpanded ? "Hide recipients" : "Show all recipients")
         }
     }
 }
