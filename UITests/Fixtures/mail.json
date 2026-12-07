@@ -19,7 +19,8 @@
      "logical_replay",
      "physical_operations",
      "contact_book",
-     "correspondents"
+     "correspondents",
+     "notification_arrivals"
     ],
     "actions": [
      "archive",
@@ -113,6 +114,16 @@
      "mark_read": "never",
      "remote_images": "blocked"
     },
+    "notifications": {
+     "enabled": true,
+     "scope": "inbox",
+     "folders": [],
+     "muted_accounts": [],
+     "quiet_hours": true,
+     "quiet_start": "22:00",
+     "quiet_end": "07:00"
+    },
+    "hide_notification_content": false,
     "tag_colors": {
      "project": "#a0379e",
      "family": "#7f6a1c",
@@ -263,7 +274,10 @@
        "to": [
         "alex@example.test"
        ],
-       "cc": [],
+       "cc": [
+        "Camille Laurent <camille@example.test>",
+        "Project Team <team@work.example.test>"
+       ],
        "attachments": [
         {
          "index": 1,
@@ -501,6 +515,19 @@
      }
     ],
     "configuration_version": "config-1"
+   }
+  },
+  "GET /notifications/arrivals": {
+   "json": {
+    "cursor": "fixture:0",
+    "gap": false,
+    "omitted": 0,
+    "arrivals": [],
+    "available": true,
+    "error": null,
+    "enabled": true,
+    "quiet": false,
+    "hide_content": false
    }
   },
   "GET /push/status": {
@@ -784,6 +811,13 @@
       "label": "Personal / Archive 2026"
      }
     ]
+   }
+  },
+  "POST /file-operations/preview": {
+   "json": {
+    "token": "fixture-move-preview",
+    "expires_in_seconds": 300,
+    "irreversible": false
    }
   },
   "GET /mail-folders": {

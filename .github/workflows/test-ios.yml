@@ -8,7 +8,7 @@ on:
       screens:
         description: Screens to capture after the unit tests
         type: choice
-        options: [all, search]
+        options: [all, features, search]
         default: all
 
 permissions:
@@ -33,10 +33,16 @@ jobs:
           echo "SIMULATOR=$simulator" >> "$GITHUB_ENV"
       - name: Build once for unit tests and screen capture
         if: github.event_name == 'workflow_dispatch'
+        shell: bash
         run: |
+          xcrun simctl bootstatus "$SIMULATOR" -b &
+          boot_pid=$!
+          trap 'kill "$boot_pid" 2>/dev/null || true' EXIT
           xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \
             -destination "id=$SIMULATOR" -derivedDataPath TestBuild \
             CODE_SIGNING_ALLOWED=NO build-for-testing
+          wait "$boot_pid"
+          trap - EXIT
       - name: Run iOS unit tests
         env:
           TEST_ACTION: ${{ github.event_name == 'workflow_dispatch' && 'test-without-building' || 'test' }}
@@ -51,15 +57,22 @@ jobs:
         env:
           SCREENS: ${{ inputs.screens }}
         run: |
-          tests=NotMuchRustIOSUITests
-          if [[ "$SCREENS" == search ]]; then
-            tests="$tests/ScreenshotTests/testSearch"
-          fi
+          suite=NotMuchRustIOSUITests
+          tests=("-only-testing:$suite")
+          case "$SCREENS" in
+            features)
+              tests=()
+              for screen in Accounts Contacts LabelManager Move Offline Reader Search Settings SmartFolders; do
+                tests+=("-only-testing:$suite/ScreenshotTests/test$screen")
+              done
+              ;;
+            search) tests=("-only-testing:$suite/ScreenshotTests/testSearch") ;;
+          esac
           xcrun simctl bootstatus "$SIMULATOR" -b
           xcrun simctl status_bar "$SIMULATOR" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
           xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \
             -destination "id=$SIMULATOR" -derivedDataPath TestBuild \
-            "-only-testing:$tests" -parallel-testing-enabled NO \
+            "${tests[@]}" -parallel-testing-enabled NO \
             -resultBundlePath Screens.xcresult CODE_SIGNING_ALLOWED=NO test-without-building
       - name: Export screenshots
         id: export

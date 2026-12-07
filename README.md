@@ -89,9 +89,14 @@ capture. It renders each screen in light and dark from the disposable data in
 `UITests/Fixtures/mail.json`.
 
 ```sh
-gh workflow run test-ios.yml --ref <branch>                    # all screens
-gh workflow run test-ios.yml --ref <branch> -f screens=search  # Search results and tag:, from:, to: suggestions
+gh workflow run test-ios.yml --ref <branch>                      # all screens
+gh workflow run test-ios.yml --ref <branch> -f screens=features   # recently added views
+gh workflow run test-ios.yml --ref <branch> -f screens=search     # Search only
 ```
+
+The features set covers saved searches, Search results and suggestions, expanded
+reader recipients, plain-text reading, move confirmation, notification settings,
+offline changes, and editors for accounts, contacts, groups, labels and smart folders.
 
 To capture the PWA with the same data and pair the two sets
 side by side, run:
