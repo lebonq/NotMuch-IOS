@@ -268,14 +268,14 @@ final class OfflineSync: ObservableObject {
         var membership = AccountMembership(checked: Set(period.map(\.message.id)))
         for account in accounts {
             var scoped = scope
-            scoped.account = account.name
+            scoped.account = account
             var pages = PagedResults(threaded: false)
             var consistent = pages.append(try await server.search(scoped, page: 0, size: pageSize))
             while consistent, pages.hasMore {
                 try Task.checkCancellation()
                 consistent = pages.append(try await server.search(scoped, page: pages.lastPage + 1, size: pageSize))
             }
-            if consistent { membership.members[account.name] = Set(pages.rows.map(\.message.id)) }
+            if consistent { membership.members[account] = Set(pages.rows.map(\.message.id)) }
         }
         try await cache.storeMembership(membership, session: session)
     }
