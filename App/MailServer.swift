@@ -279,8 +279,8 @@ struct SmartFolders: Decodable {
     let folders: [Mailbox]
 }
 
-struct MailCapabilities: Decodable {
-    struct Limits: Decodable {
+struct MailCapabilities: Codable {
+    struct Limits: Codable {
         let searchPageSize: Int
         let queryBytes: Int
     }
@@ -333,6 +333,20 @@ struct OpenedMail: Decodable, Identifiable {
         hiddenLines = try fields.decode(Int.self, forKey: .hiddenLines)
         details = try fields.decode(MailDetails.self, forKey: .details)
         hasHtml = try fields.decodeIfPresent(Bool.self, forKey: .hasHtml) ?? false
+    }
+
+    private init(summary: MailSummary, from other: OpenedMail) {
+        self.summary = summary
+        body = other.body
+        foldedBody = other.foldedBody
+        hiddenLines = other.hiddenLines
+        details = other.details
+        hasHtml = other.hasHtml
+    }
+
+    /// The same message with other labels (changes waiting to reach the server).
+    func with(summary: MailSummary) -> OpenedMail {
+        OpenedMail(summary: summary, from: self)
     }
 }
 

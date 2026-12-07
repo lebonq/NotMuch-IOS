@@ -385,4 +385,6 @@ struct OfflineCatalog: Codable {
     var folders: [Mailbox]
     var tagColors: [String: String]
     var reader: ReaderPreferences
+    /// What the server allows (writes, durable operations), so offline changes stay possible.
+    var capabilities: MailCapabilities?
 }

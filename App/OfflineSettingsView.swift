@@ -83,6 +83,9 @@ struct OfflineSettingsView: View {
                 if let note = sync.message {
                     Text(note).font(.footnote).foregroundStyle(Color.nmMuted)
                 }
+                NavigationLink("Changes made offline") {
+                    OfflineChangesView(server: server, tagColors: tagColors)
+                }
                 Button("Clear offline mail", role: .destructive) { confirmClear = true }
                     .buttonStyle(.bordered)
                 Text("Saved mail shows in your mailboxes when the server can’t be reached. Only this iPhone; the server keeps every message.")

@@ -18,7 +18,15 @@ changed conversations, and removes those that leave the period, when it starts, 
 the server announces new mail and when a network appears. Optionally it includes
 attachments up to 10 MB; mail syncs on any network, attachments on Wi-Fi only unless you allow cellular. Without a connection,
 mailboxes and Search list the saved mail that belongs to them and open it, attachments
-included when saved. Changing labels or moving mail needs the server.
+included when saved.
+
+**Changes made offline.** Without a connection, label changes and actions (archive,
+read/unread, star, junk, trash, mark read on opening) still work: they show at once and
+are kept on this iPhone, then sent in order as soon as the server answers, each under
+its own operation ID so a lost answer never applies a change twice. When the server
+changed the same label of the same message meanwhile, the iPhone's change is applied
+and a conflict banner lets you restore the server's version. Moving mail to a folder
+and sending still need the server.
 
 The server session is saved in this device’s Keychain. Use
 **Disconnect** to remove the saved login from the app.

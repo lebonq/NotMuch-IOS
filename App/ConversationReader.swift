@@ -18,7 +18,9 @@ struct ConversationReader: View {
     var position: Int?
     var total: Int?
 
-    @State private var conversation: MailConversation?
+    /// The conversation as loaded; `conversation` adds changes still waiting for the server.
+    @State private var loadedConversation: MailConversation?
+    @ObservedObject private var journal = OfflineJournal.shared
     @State private var cacheWarning: String?
     @State private var error: String?
     @State private var loading = false
@@ -77,7 +79,7 @@ struct ConversationReader: View {
                                     expanded: message.id == selected.id, onSessionExpired: onSessionExpired,
                                     offline: conversationIsOffline, preferText: preferText,
                                     preferences: preferences,
-                                    onAutomaticRead: canWrite ? { await markOpenedRead(message.id) } : nil
+                                    onAutomaticRead: canChange ? { await markOpenedRead(message.id) } : nil
                                 )
                                 .id(message.id)
                             Divider()
@@ -96,7 +98,7 @@ struct ConversationReader: View {
         }
         .background(Color.nmBackground)
         .safeAreaInset(edge: .bottom) {
-            if let target = targetMessage, !conversationIsOffline {
+            if let target = targetMessage, !conversationIsOffline || journal.available {
                 actionBar(target)
             }
         }
@@ -148,7 +150,7 @@ struct ConversationReader: View {
                 .disabled(onPrevious == nil)
             Button("Next conversation", systemImage: "chevron.down") { onNext?() }
                 .disabled(onNext == nil)
-            if canWrite, !conversationIsOffline, let conversation {
+            if canChange, let conversation {
                 let muted = conversation.messages.contains { $0.summary.tags.contains("muted") }
                 Button(muted ? "Unmute conversation" : "Mute conversation", systemImage: muted ? "bell" : "bell.slash") {
                     let ids = conversation.messages.map(\.id)
@@ -164,6 +166,11 @@ struct ConversationReader: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
+
+    private var conversation: MailConversation? { loadedConversation.map { journal.overlay($0) } }
+
+    /// Offline, changes are kept and sent later (when the server takes replays).
+    private var canChange: Bool { canWrite && (!conversationIsOffline || journal.available) }
 
     private var preferText: Bool { preferTextOverride ?? preferences.preferText }
 
@@ -213,7 +220,7 @@ struct ConversationReader: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 0) {
-                if canWrite {
+                if canChange {
                     Button {
                         Task { await mutate(["actions", MailAction.archive.rawValue], ids: [message.id]) }
                     } label: { barButton("archivebox", "Archive") }
@@ -236,7 +243,7 @@ struct ConversationReader: View {
                         Button("Forward", systemImage: "arrowshape.turn.up.right") { onCompose("forward", message.id) }
                         Divider()
                     }
-                    if canWrite {
+                    if canChange {
                         ForEach(MailAction.allCases, id: \.self) { action in
                             Button(action.title, systemImage: action.symbol) {
                                 Task { await mutate(["actions", action.rawValue], ids: [message.id]) }
@@ -245,7 +252,7 @@ struct ConversationReader: View {
                         Divider()
                     }
                     Button("Message details…", systemImage: "info.circle") { showDetails = true }
-                    if canWrite && canMove {
+                    if canWrite && canMove && !conversationIsOffline {
                         Button("Move to folder…", systemImage: "folder") { moving = true }
                     }
                     Button("View message source", systemImage: "doc.text.magnifyingglass") {
@@ -289,7 +296,7 @@ struct ConversationReader: View {
     @MainActor private func load() async {
         guard !loading else { return }
         if let cached {
-            conversation = cached
+            loadedConversation = cached
             conversationIsOffline = true
             cacheWarning = "Saved for offline reading"
             return
@@ -300,7 +307,7 @@ struct ConversationReader: View {
         do {
             let (opened, data, stamp) = try await server.conversation(id: selected.threadId)
             guard !Task.isCancelled else { return }
-            conversation = opened
+            loadedConversation = opened
             revision = stamp
             conversationIsOffline = false
             cacheWarning = nil
@@ -315,7 +322,7 @@ struct ConversationReader: View {
             if error is URLError {
                 do {
                     if let saved = try await ConversationCache.shared.read(threadID: selected.threadId, session: server.token) {
-                        conversation = saved
+                        loadedConversation = saved
                         conversationIsOffline = true
                         cacheWarning = "Offline copy. Pull down to retry the server."
                         return
@@ -329,7 +336,12 @@ struct ConversationReader: View {
     }
 
     @MainActor private func mutate(_ path: [String], ids: [String], add: [String]? = nil, remove: [String]? = nil) async {
-        guard !mutating, !conversationIsOffline, let revision, !ids.isEmpty else { return }
+        guard !mutating, !ids.isEmpty else { return }
+        if conversationIsOffline {
+            recordOffline(path, ids: ids, add: add, remove: remove)
+            return
+        }
+        guard let revision else { return }
         mutating = true
         mutationError = nil
         defer { mutating = false }
@@ -338,6 +350,9 @@ struct ConversationReader: View {
             let result = try await server.mutate(path, body: MailServer.json(input), durable: durable)
             undoToken = result.undoToken
             mutationError = result.issue(expected: ids)
+        } catch where OfflineJournal.isUnsent(error) && journal.available {
+            recordOffline(path, ids: ids, add: add, remove: remove)
+            return
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure); return }
             mutationError = error.localizedDescription
@@ -352,7 +367,10 @@ struct ConversationReader: View {
         while mutating || loading {
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
         }
-        guard !conversationIsOffline else { return }
+        if conversationIsOffline {
+            recordOffline(["actions", MailAction.markRead.rawValue], ids: [id])
+            return
+        }
         mutating = true
         defer { mutating = false }
         for attempt in 0..<2 {
@@ -376,12 +394,26 @@ struct ConversationReader: View {
         await reload()
     }
 
+    /// Keeps a change made without the server; it shows at once and is sent later.
+    @MainActor private func recordOffline(_ path: [String], ids: [String], add: [String]? = nil, remove: [String]? = nil) {
+        do {
+            try journal.record(
+                path: path, ids: ids, add: add ?? [], remove: remove ?? [],
+                summaries: conversation?.messages.map(\.summary) ?? [], label: OfflineChangesView.label(path)
+            )
+            mutationError = nil
+            undoToken = nil
+        } catch {
+            mutationError = error.localizedDescription
+        }
+    }
+
     /// Fetches the conversation again while a mutation holds `mutating`.
     @MainActor private func reload() async {
         guard cached == nil else { return }
         do {
             let (opened, data, stamp) = try await server.conversation(id: selected.threadId)
-            conversation = opened
+            loadedConversation = opened
             revision = stamp
             conversationIsOffline = false
             try? await ConversationCache.shared.store(data, threadID: opened.id, session: server.token)
@@ -453,8 +485,8 @@ private struct ReaderCard: View {
         }
         .padding(.vertical, expanded ? 12 : 0)
         .frame(minHeight: expanded ? nil : 36)
-        .task(id: expanded && !offline) {
-            guard expanded, !offline, let onAutomaticRead,
+        .task(id: expanded) {
+            guard expanded, let onAutomaticRead,
                   ReaderPreferences.automaticReadPolicies.contains(preferences.markRead), !automaticReadAttempted,
                   message.summary.tags.contains("unread") else { return }
             if preferences.markRead == "after_delay" {

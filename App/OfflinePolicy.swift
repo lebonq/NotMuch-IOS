@@ -160,6 +160,8 @@ final class OfflineSync: ObservableObject {
         message = nil
         let size = pageSize
         task = Task { [weak self] in
+            // Changes made offline go first, so the downloaded copies include them.
+            await OfflineJournal.shared.replay(server: server, onSessionExpired: self?.onSessionExpired)
             do {
                 let stopped = try await Self.run(
                     server: server, policy: policy, attachments: attachments, pageSize: size, force: manual
