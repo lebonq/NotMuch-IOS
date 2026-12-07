@@ -68,6 +68,7 @@ struct SearchView: View {
     let server: MailServer
     let tagColors: [String: String]
     let onSessionExpired: (MailError) -> Void
+    var readerPreferences = ReaderPreferences()
 
     @State private var query = ""
     @State private var results: PagedResults?
@@ -150,7 +151,7 @@ struct SearchView: View {
                 ConversationReader(
                     server: server, selected: message, tagColors: tagColors,
                     onSessionExpired: onSessionExpired, onCompose: nil,
-                    canWrite: canWrite, durable: durable
+                    preferences: readerPreferences, canWrite: canWrite, durable: durable
                 )
                 .id(message.id)
             }

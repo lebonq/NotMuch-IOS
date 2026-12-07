@@ -6,9 +6,7 @@ struct FormattedMessageView: View {
     let server: MailServer
     let id: String
     let onSessionExpired: (MailError) -> Void
-    var embedded = false
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var document: String?
     @State private var link: URL?
@@ -23,25 +21,14 @@ struct FormattedMessageView: View {
     private let columnPadding: CGFloat = 12
 
     var body: some View {
-        Group {
-            if embedded {
-                documentView
-            } else {
-                NavigationStack {
-                    documentView
-                        .navigationTitle("Formatted message")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar { Button("Done") { dismiss() } }
-                }
+        documentView
+            .alert("Open link?", isPresented: $showLink) {
+                Button("Cancel", role: .cancel) {}
+                Button("Open") { if let link { openURL(link) } }
+            } message: {
+                Text(link?.absoluteString ?? "")
             }
-        }
-        .alert("Open link?", isPresented: $showLink) {
-            Button("Cancel", role: .cancel) {}
-            Button("Open") { if let link { openURL(link) } }
-        } message: {
-            Text(link?.absoluteString ?? "")
-        }
-        .task(id: allowImages) { await load() }
+            .task(id: allowImages) { await load() }
     }
 
     private var documentView: some View {
@@ -57,7 +44,7 @@ struct FormattedMessageView: View {
                     Text("Some embedded images exceed the server limit.").font(.footnote)
                 }
                 IsolatedMailWebView(
-                    html: document, scrolls: !embedded,
+                    html: document,
                     onHeight: { height in
                         if abs(height - contentHeight) > 1 { contentHeight = height }
                     },
@@ -68,9 +55,9 @@ struct FormattedMessageView: View {
                     }
                 )
                 .id(document)
-                .frame(height: embedded ? (contentLoaded ? max(44, contentHeight) : 80) : nil)
+                .frame(height: contentLoaded ? max(44, contentHeight) : 80)
                 .overlay { if !contentLoaded { ProgressView() } }
-                .padding(.horizontal, embedded ? -columnPadding : 0)
+                .padding(.horizontal, -columnPadding)
             } else {
                 ProgressView("Loading formatted message")
             }
@@ -94,10 +81,8 @@ struct FormattedMessageView: View {
                 ? "data: https: http:" : "data:"
             hiddenImages = Int(response.value(forHTTPHeaderField: "X-Remote-Images-Blocked") ?? "") ?? 0
             truncatedImages = Int(response.value(forHTTPHeaderField: "X-Inline-Images-Truncated") ?? "") ?? 0
-            // The embedded view never zooms by itself; the full-screen sheet stays pinch-zoomable.
-            let viewport = embedded
-                ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
-                : "width=device-width, initial-scale=1"
+            // The inline view never zooms by itself; the fit script scales wide mail down.
+            let viewport = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
             document = """
             <!doctype html><meta name="viewport" content="\(viewport)">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(imageSources); style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
@@ -157,9 +142,8 @@ private struct IsolatedMailWebView: UIViewRepresentable {
     })();
     """
 
+    /// The view sizes to its content; the reader's scroll view scrolls it.
     let html: String
-    /// The full-screen sheet scrolls and zooms itself; the embedded view sizes to its content.
-    let scrolls: Bool
     let onHeight: (CGFloat) -> Void
     let onLoaded: () -> Void
     let onLink: (URL) -> Void
@@ -184,13 +168,11 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         view.backgroundColor = .white
         view.underPageBackgroundColor = .white
         view.scrollView.backgroundColor = .white
-        view.scrollView.contentInsetAdjustmentBehavior = scrolls ? .automatic : .never
-        if !scrolls {
-            view.scrollView.isScrollEnabled = false
-            view.scrollView.bounces = false
-            view.scrollView.showsVerticalScrollIndicator = false
-            view.scrollView.showsHorizontalScrollIndicator = false
-        }
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.scrollView.isScrollEnabled = false
+        view.scrollView.bounces = false
+        view.scrollView.showsVerticalScrollIndicator = false
+        view.scrollView.showsHorizontalScrollIndicator = false
         context.coordinator.observe(view)
         view.loadHTMLString(html, baseURL: nil)
         return view
