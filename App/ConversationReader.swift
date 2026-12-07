@@ -419,7 +419,6 @@ private struct ReaderCard: View {
     @State private var expanded: Bool
     @State private var showFullBody: Bool
     @State private var automaticReadAttempted = false
-    @State private var formatted = false
     @State private var preview: DownloadedAttachment?
     @State private var downloadError: String?
     @State private var downloading = false
@@ -461,9 +460,6 @@ private struct ReaderCard: View {
             guard !Task.isCancelled else { return }
             automaticReadAttempted = true
             await onAutomaticRead()
-        }
-        .sheet(isPresented: $formatted) {
-            FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired)
         }
         .sheet(item: $preview) { file in
             AttachmentPreview(file: file)
@@ -538,8 +534,7 @@ private struct ReaderCard: View {
             if downloading { ProgressView("Opening attachment") }
             if let downloadError { Text(downloadError).foregroundStyle(Color.nmError) }
             if message.hasHtml, !offline, !preferText {
-                FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired, embedded: true)
-                Button("Open formatted message full screen") { formatted = true }
+                FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired)
             } else {
                 plainText
             }

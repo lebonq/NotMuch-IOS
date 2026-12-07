@@ -164,4 +164,10 @@ final class MailContractTests: XCTestCase {
     func testAutomaticReadFollowsServerPolicyNames() {
         XCTAssertEqual(ReaderPreferences.automaticReadPolicies, ["opened", "after_delay"])
     }
+
+    func testReaderOpensFormattedMailUntilServerPreferencesSayOtherwise() {
+        // The server's `prefer_text` defaults to false; a reader opened before the
+        // preferences load (or without them) must not fall back to plain text.
+        XCTAssertFalse(ReaderPreferences().preferText)
+    }
 }
