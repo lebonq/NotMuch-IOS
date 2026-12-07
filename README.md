@@ -82,7 +82,9 @@ produce the same IPA in `dist/`.
 
 ## Comparing screens with the PWA
 
-Every push to a `feat/` branch runs **Test iPhone app**. Once the unit tests
+Every push to a `feat/` branch runs **Test iPhone app**, unit tests only.
+Screenshots are not systematic: start the workflow by hand
+(`gh workflow run test-ios.yml --ref <branch>`) and, once the unit tests
 pass, its screenshots job publishes the `iphone-screenshots` artifact: each main
 screen in light and dark appearance, rendered by a Debug build from `UITests/Fixtures/mail.json`. This
 disposable fixture data replaces the server, so no session or real mail is
