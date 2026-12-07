@@ -27,8 +27,8 @@ enum TagSuggestions {
     static let maxRows = 20
     static let accessoryCount = 5
 
-    /// The `tag:<prefix>` or `-tag:<prefix>` token being typed at the end of `query`, if any.
-    static func activeToken(in query: String) -> Token? {
+    /// The last whitespace-delimited (quote-aware) word of `query`, split into start, `-` and the rest.
+    static func lastWord(in query: String) -> (start: String.Index, negated: Bool, rest: Substring) {
         var start = query.startIndex
         var inQuote = false
         var index = query.startIndex
@@ -41,14 +41,25 @@ enum TagSuggestions {
         var rest = query[start...]
         var negated = false
         if rest.hasPrefix("-") { negated = true; rest = rest.dropFirst() }
-        guard rest.lowercased().hasPrefix("tag:") else { return nil }
-        var value = String(rest.dropFirst(4))
+        return (start, negated, rest)
+    }
+
+    /// Strips one pair of quotes (and unescapes `""`) from a typed operator value.
+    static func unquote(_ raw: Substring) -> String {
+        var value = String(raw)
         if value.hasPrefix("\"") {
             value = String(value.dropFirst())
             if value.hasSuffix("\"") { value = String(value.dropLast()) }
             value = value.replacingOccurrences(of: "\"\"", with: "\"")
         }
-        return Token(start: start, negated: negated, prefix: value)
+        return value
+    }
+
+    /// The `tag:<prefix>` or `-tag:<prefix>` token being typed at the end of `query`, if any.
+    static func activeToken(in query: String) -> Token? {
+        let word = lastWord(in: query)
+        guard word.rest.lowercased().hasPrefix("tag:") else { return nil }
+        return Token(start: word.start, negated: word.negated, prefix: unquote(word.rest.dropFirst(4)))
     }
 
     /// Case-insensitive contains, most used first; ties: prefix matches, then name.

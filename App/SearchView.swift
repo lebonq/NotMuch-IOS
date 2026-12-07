@@ -92,6 +92,10 @@ struct SearchView: View {
     @State private var savedAnything = false
     @State private var serverLabels: [String] = []
     @State private var labelCounts: [String: Int] = [:]
+    @State private var contactBook: ContactBook?
+    /// Server correspondents for the lookup key they were fetched for.
+    @State private var correspondentResult: (key: String, rows: [CorrespondentSuggestions.Correspondent])?
+    @State private var correspondentCache: [String: [CorrespondentSuggestions.Correspondent]] = [:]
     @FocusState private var fieldFocused: Bool
 
     private static let operators = [
@@ -103,6 +107,51 @@ struct SearchView: View {
         guard let token = activeToken else { return nil }
         let names = !serverLabels.isEmpty ? serverLabels : (!knownLabels.isEmpty ? knownLabels : Array(tagColors.keys))
         return TagSuggestions.rank(names: names, counts: labelCounts, prefix: token.prefix)
+    }
+
+    private var correspondentToken: CorrespondentSuggestions.Token? {
+        CorrespondentSuggestions.activeToken(in: query)
+    }
+
+    private var correspondentKey: String? {
+        correspondentToken.map { CorrespondentSuggestions.lookupKey(direction: $0.direction, text: $0.prefix) }
+    }
+
+    /// Contacts and server rows for the token being typed; nil when there is nothing to show.
+    private var correspondents: CorrespondentSuggestions.Result? {
+        guard let token = correspondentToken else { return nil }
+        let fresh = correspondentResult?.key == correspondentKey ? correspondentResult?.rows : nil
+        let result = CorrespondentSuggestions.merge(book: contactBook, server: fresh ?? [], text: token.prefix)
+        return result.isEmpty ? nil : result
+    }
+
+    private func accept(_ row: CorrespondentSuggestions.Row) {
+        guard let token = correspondentToken else { return }
+        query = CorrespondentSuggestions.replace(token, in: query, with: row.address)
+        fieldFocused = true
+    }
+
+    /// Debounced lookup for the current `from:` / `to:` token; stale answers are dropped.
+    @MainActor private func lookupCorrespondents(_ key: String?) async {
+        guard let key, let token = correspondentToken,
+              capabilities?.features.contains(CorrespondentSuggestions.feature) == true else { return }
+        if let cached = correspondentCache[key] {
+            correspondentResult = (key, cached)
+            return
+        }
+        guard let body = CorrespondentSuggestions.requestBody(direction: token.direction, text: token.prefix) else { return }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard !Task.isCancelled else { return }
+        do {
+            let (data, _) = try await server.request(["correspondents"], method: "POST", body: body)
+            guard !Task.isCancelled, correspondentKey == key,
+                  let rows = CorrespondentSuggestions.decode(data) else { return }
+            if correspondentCache.count >= 30 { correspondentCache = [:] }
+            correspondentCache[key] = rows
+            correspondentResult = (key, rows)
+        } catch {
+            if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
+        }
     }
 
     private func dot(_ name: String) -> Color { TagBadge(name: name, override: tagColors[name]).swatch }
@@ -136,6 +185,8 @@ struct SearchView: View {
                     .listRowBackground(Color.nmBackground)
                 if let suggestions {
                     suggestionRows(suggestions)
+                } else if let correspondents, let token = correspondentToken {
+                    CorrespondentRows(result: correspondents, direction: token.direction, onPick: accept)
                 } else {
                     operatorChips
                     messages
@@ -150,7 +201,12 @@ struct SearchView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
-                    if let suggestions, !suggestions.items.isEmpty {
+                    if let correspondents {
+                        CorrespondentCapsules(
+                            rows: Array(correspondents.all.prefix(CorrespondentSuggestions.accessoryCount)),
+                            onPick: accept
+                        )
+                    } else if let suggestions, !suggestions.items.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
                                 ForEach(suggestions.items.prefix(TagSuggestions.accessoryCount), id: \.name) { item in
@@ -193,7 +249,9 @@ struct SearchView: View {
                 recent = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
                 await loadContext()
                 await loadLabels()
+                await loadContacts()
             }
+            .task(id: correspondentKey) { await lookupCorrespondents(correspondentKey) }
             .onChange(of: journal.entries) { _, _ in
                 // A label changed offline can move a saved message in or out of the results.
                 if offline, !loading {
@@ -494,6 +552,12 @@ struct SearchView: View {
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
         }
+    }
+
+    /// The address book for `from:` / `to:` autocomplete. Without it, only server rows show.
+    @MainActor private func loadContacts() async {
+        guard capabilities?.features.contains("contact_book") == true else { return }
+        contactBook = try? await server.loadContactBook().book
     }
 
     @MainActor private func run(_ text: String) async {
