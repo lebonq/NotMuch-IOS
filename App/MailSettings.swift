@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct ReaderPreferences: Codable, Equatable {
-    var preferText = true
+    /// Matches the server default (`prefer_text = false`): formatted until the server says otherwise.
+    var preferText = false
     var foldQuotes = false
     var markRead = "never"
     var remoteImages = "blocked"

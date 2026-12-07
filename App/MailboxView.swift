@@ -79,7 +79,10 @@ struct MailboxView: View {
                 .overlay(alignment: .leading) { edgeStrip }
                 .tabItem { Label("Mail", systemImage: "envelope") }
                 .tag(MailTab.mail)
-            SearchView(server: server, tagColors: tagColors, onSessionExpired: onSessionExpired)
+            SearchView(
+                server: server, tagColors: tagColors, onSessionExpired: onSessionExpired,
+                readerPreferences: readerPreferences
+            )
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
                 .tag(MailTab.search)
             NavigationStack {
