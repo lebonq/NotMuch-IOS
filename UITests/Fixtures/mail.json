@@ -107,7 +107,7 @@
   "GET /preferences": {
    "json": {
     "reader": {
-     "prefer_text": true,
+     "prefer_text": false,
      "fold_quotes": true,
      "mark_read": "never",
      "remote_images": "blocked"
