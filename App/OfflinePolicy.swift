@@ -162,6 +162,7 @@ final class OfflineSync: ObservableObject {
         task = Task { [weak self] in
             // Changes made offline go first, so the downloaded copies include them.
             await OfflineJournal.shared.replay(server: server, onSessionExpired: self?.onSessionExpired)
+            let listed = Date()
             do {
                 let stopped = try await Self.run(
                     server: server, policy: policy, attachments: attachments, pageSize: size, force: manual
@@ -171,6 +172,7 @@ final class OfflineSync: ObservableObject {
                 }
                 self?.message = stopped ? "Storage limit reached: the newest mail that fits is kept." : nil
                 self?.lastSynced = Date()
+                OfflineJournal.shared.noteContact(listed)
             } catch is CancellationError {
                 // Stopped by sign-out or restarted with new settings.
             } catch {
@@ -179,6 +181,24 @@ final class OfflineSync: ObservableObject {
             }
             try? await ConversationCache.shared.flush(session: server.token)
             self?.finished()
+        }
+    }
+
+    /// Runs one sync and waits for it, for background refresh. iOS cancelling the refresh
+    /// stops the sync; what was saved so far is kept.
+    func runInBackground(server: MailServer) async {
+        if self.server?.token != server.token {
+            configure(server: server, pageSize: pageSize, onSessionExpired: nil)
+        }
+        start()
+        var waited: Task<Void, Never>?
+        while let current = task, current != waited {
+            waited = current
+            await withTaskCancellationHandler {
+                await current.value
+            } onCancel: {
+                Task { @MainActor in OfflineSync.shared.stop() }
+            }
         }
     }
 
@@ -237,6 +257,29 @@ final class OfflineSync: ObservableObject {
         }
     }
 
+    /// Lists the period once per account, so account views can be filtered offline. An
+    /// account whose listing changed midway is left out (its view stays undecided).
+    nonisolated private static func rememberAccounts(
+        scope: SearchScope, period: [MailboxRow], server: MailServer, pageSize: Int
+    ) async throws {
+        let cache = ConversationCache.shared
+        let session = server.token
+        let accounts = await cache.catalog(session: session)?.accounts ?? []
+        var membership = AccountMembership(checked: Set(period.map(\.message.id)))
+        for account in accounts {
+            var scoped = scope
+            scoped.account = account.name
+            var pages = PagedResults(threaded: false)
+            var consistent = pages.append(try await server.search(scoped, page: 0, size: pageSize))
+            while consistent, pages.hasMore {
+                try Task.checkCancellation()
+                consistent = pages.append(try await server.search(scoped, page: pages.lastPage + 1, size: pageSize))
+            }
+            if consistent { membership.members[account.name] = Set(pages.rows.map(\.message.id)) }
+        }
+        try await cache.storeMembership(membership, session: session)
+    }
+
     /// Returns true when it stopped because the storage limit was reached.
     nonisolated private static func run(
         server: MailServer, policy: OfflinePolicy, attachments: Bool, pageSize: Int, force: Bool,
@@ -274,6 +317,9 @@ final class OfflineSync: ObservableObject {
         }
         let threads = stamps(pages.rows)
         await progress(0, threads.count)
+        if consistent {
+            try await rememberAccounts(scope: scope, period: pages.rows, server: server, pageSize: pageSize)
+        }
 
         // 2. Delete what left the period (only from a complete listing).
         if consistent {

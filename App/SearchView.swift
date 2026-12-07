@@ -85,6 +85,7 @@ struct SearchView: View {
     @State private var notice: String?
     /// Results from mail saved on this iPhone, when the server cannot be reached.
     @State private var offlineRows: [MailboxRow]?
+    @ObservedObject private var journal = OfflineJournal.shared
     @State private var savedConversations: [String: MailConversation] = [:]
     @State private var savedAnything = false
 
@@ -156,7 +157,7 @@ struct SearchView: View {
                     server: server, selected: message, tagColors: tagColors,
                     onSessionExpired: onSessionExpired, onCompose: nil,
                     cached: offline ? savedConversations[message.threadId] : nil,
-                    canWrite: canWrite && !offline, durable: durable
+                    canWrite: canWrite && (!offline || journal.available), durable: durable
                 )
                 .id(message.id)
             }
@@ -170,6 +171,15 @@ struct SearchView: View {
             .task {
                 recent = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
                 await loadContext()
+            }
+            .onChange(of: journal.entries) { _, _ in
+                // A label changed offline can move a saved message in or out of the results.
+                if offline, !loading {
+                    var scope = SearchScope()
+                    scope.query = searchedQuery
+                    let mine = generation
+                    Task { await searchSaved(scope, generation: mine) }
+                }
             }
         }
     }
@@ -372,6 +382,10 @@ struct SearchView: View {
             }
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
+            else if capabilities == nil {
+                // Offline: what the server allowed last time, so saved mail can still be labelled.
+                capabilities = await ConversationCache.shared.catalog(session: server.token)?.capabilities
+            }
         }
     }
 
@@ -420,12 +434,13 @@ struct SearchView: View {
     /// Without the server, searches the conversations saved on this iPhone.
     @MainActor private func searchSaved(_ scope: SearchScope, generation mine: Int) async {
         let session = server.token
-        let saved = (try? await ConversationCache.shared.saved(session: session))?.conversations ?? []
+        let saved = ((try? await ConversationCache.shared.saved(session: session))?.conversations ?? []).map { journal.overlay($0) }
         let remembered = await ConversationCache.shared.remembered(key: OfflineMailbox.key(scope), session: session)
+        let membership = await ConversationCache.shared.membership(session: session)
         guard generation == mine else { return }
         savedConversations = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         savedAnything = !saved.isEmpty
-        offlineRows = OfflineMailbox.rows(saved, scope: scope, remembered: remembered)
+        offlineRows = OfflineMailbox.rows(saved, scope: scope, remembered: remembered, membership: membership)
         recent = RecentQueries.push(scope.query, into: recent)
         UserDefaults.standard.set(recent, forKey: recentKey)
     }

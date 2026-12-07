@@ -3,11 +3,18 @@ import SwiftUI
 @main
 struct NotMuchRustIOSApp: App {
     @AppStorage("mail-appearance") private var theme = "system"
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             InboxView()
                 .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { BackgroundRefresh.schedule() }
+        }
+        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
+            await BackgroundRefresh.run()
         }
     }
 }
@@ -41,6 +48,7 @@ private struct InboxView: View {
             #endif
             do {
                 if let saved = try SessionStore.load() {
+                    SessionStore.allowBackgroundAccess()
                     address = saved.origin.absoluteString
                     server = saved
                 }

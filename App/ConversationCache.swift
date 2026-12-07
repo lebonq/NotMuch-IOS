@@ -162,7 +162,7 @@ actor ConversationCache {
         let directory = attachmentDirectory(for: session)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: attachmentFile(threadID: threadID, messageID: messageID, index: index, session: session),
-                       options: [.atomic, .completeFileProtection])
+                       options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     func attachment(threadID: String, messageID: String, index: Int, session: String) -> Data? {
@@ -230,6 +230,15 @@ actor ConversationCache {
         read(OfflineCatalog.self, name: "catalog.json", session: session)
     }
 
+    func storeMembership(_ membership: AccountMembership, session: String) throws {
+        guard !invalidated.contains(hash(session)) else { return }
+        try write(membership, name: "accounts.json", session: session)
+    }
+
+    func membership(session: String) -> AccountMembership? {
+        read(AccountMembership.self, name: "accounts.json", session: session)
+    }
+
     private static let maxRemembered = 5000
     private static let maxListings = 40
 
@@ -242,7 +251,7 @@ actor ConversationCache {
     private func write<T: Encodable>(_ value: T, name: String, session: String) throws {
         let directory = indexDirectory(for: session)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(value).write(to: directory.appending(path: name), options: [.atomic, .completeFileProtection])
+        try JSONEncoder().encode(value).write(to: directory.appending(path: name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     private func read<T: Decodable>(_ type: T.Type, name: String, session: String) -> T? {
@@ -271,7 +280,7 @@ actor ConversationCache {
 
     private func writeConversation(_ data: Data, threadID: String, session: String) throws {
         try FileManager.default.createDirectory(at: directory(for: session), withIntermediateDirectories: true)
-        try data.write(to: file(threadID: threadID, session: session), options: [.atomic, .completeFileProtection])
+        try data.write(to: file(threadID: threadID, session: session), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     /// Keeps the newest recently opened conversations; pinned ones are not counted.
@@ -327,17 +336,73 @@ actor ConversationCache {
     }
 
     private func directory(for session: String) -> URL {
-        URL.cachesDirectory.appending(path: "NotMuchOffline").appending(path: hash(session))
+        root(.conversations).appending(path: hash(session))
     }
 
     /// Listings, catalog and manifest live beside, not inside, the conversation folder,
     /// whose every file is a saved conversation.
     private func indexDirectory(for session: String) -> URL {
-        URL.cachesDirectory.appending(path: "NotMuchOfflineIndex").appending(path: hash(session))
+        root(.index).appending(path: hash(session))
     }
 
     private func attachmentDirectory(for session: String) -> URL {
-        URL.cachesDirectory.appending(path: "NotMuchOfflineAttachments").appending(path: hash(session))
+        root(.attachments).appending(path: hash(session))
+    }
+
+    enum Folder: String, CaseIterable {
+        case conversations = "Conversations", index = "Index", attachments = "Attachments"
+
+        /// Where earlier versions kept it.
+        var legacyName: String {
+            switch self {
+            case .conversations: return "NotMuchOffline"
+            case .index: return "NotMuchOfflineIndex"
+            case .attachments: return "NotMuchOfflineAttachments"
+            }
+        }
+    }
+
+    /// Application Support, which iOS never purges (Caches may be emptied when storage
+    /// runs low, losing the chosen offline period). Excluded from backups: it is a copy of
+    /// the server's mail.
+    static let base = URL.applicationSupportDirectory.appending(path: "NotMuchOffline")
+    private var prepared = false
+
+    private func root(_ folder: Folder) -> URL {
+        if !prepared {
+            prepared = true
+            Self.prepare()
+        }
+        return Self.base.appending(path: folder.rawValue)
+    }
+
+    /// Creates the folder, excludes it from backup and moves what earlier versions saved in
+    /// Caches.
+    static func prepare() {
+        let manager = FileManager.default
+        try? manager.createDirectory(at: base, withIntermediateDirectories: true)
+        var url = base
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        for folder in Folder.allCases {
+            let legacy = URL.cachesDirectory.appending(path: folder.legacyName)
+            guard manager.fileExists(atPath: legacy.path) else { continue }
+            let target = base.appending(path: folder.rawValue)
+            if manager.fileExists(atPath: target.path) {
+                try? manager.removeItem(at: legacy)
+            } else if (try? manager.moveItem(at: legacy, to: target)) == nil {
+                try? manager.removeItem(at: legacy)
+            } else {
+                // Readable by background refresh once the iPhone was unlocked after boot.
+                let attributes: [FileAttributeKey: Any] = [.protection: FileProtectionType.completeUntilFirstUserAuthentication]
+                if let files = manager.enumerator(at: target, includingPropertiesForKeys: nil) {
+                    for case let file as URL in files {
+                        try? manager.setAttributes(attributes, ofItemAtPath: file.path)
+                    }
+                }
+            }
+        }
     }
 
     private func hash(_ input: String) -> String {

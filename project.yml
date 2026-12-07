@@ -7,6 +7,11 @@ targets:
     type: application
     platform: iOS
     sources: [App]
+    info:
+      path: Support/Info.plist
+      properties:
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [org.notmuchrust.ios.refresh]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.notmuchrust.ios

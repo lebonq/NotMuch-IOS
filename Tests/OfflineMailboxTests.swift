@@ -121,6 +121,11 @@ final class OfflineMailboxTests: XCTestCase {
         scope = SearchScope()
         scope.account = "Work"
         XCTAssertEqual(OfflineMailbox.rows(saved, scope: scope, remembered: ["m:m1", "t:t1"]).map(\.id), ["m1"])
+        // With the sync's account lists, an account view no longer needs a remembered listing.
+        let membership = AccountMembership(checked: ["m1", "m2"], members: ["Work": ["m2"]])
+        XCTAssertEqual(OfflineMailbox.rows(saved, scope: scope, remembered: [], membership: membership).map(\.id), ["m2"])
+        XCTAssertEqual(membership.contains("m9", account: "Work"), nil, "outside the synced period")
+        XCTAssertEqual(membership.contains("m1", account: "Home"), nil, "account not listed")
 
         // A saved copy that no longer matches is not shown, even if it was listed before.
         scope = SearchScope()

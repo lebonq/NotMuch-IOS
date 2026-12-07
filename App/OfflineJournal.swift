@@ -28,6 +28,12 @@ struct JournalEntry: Codable, Identifiable, Equatable {
     /// Deliveries started. Above zero, the server may have applied it.
     var attempts = 0
     var error: String?
+    /// When the iPhone last had the server's labels, so later server changes are known.
+    var observedAt: Date? = nil
+    /// Checked against the server before its first delivery; never changed after.
+    var resolved: Bool? = nil
+    /// Conflicts where this change wins, reported once it is delivered.
+    var found: [JournalConflict]? = nil
 
     var isAction: Bool { path.first == "actions" }
 
@@ -40,8 +46,9 @@ struct JournalEntry: Codable, Identifiable, Equatable {
     }
 }
 
-/// A label the iPhone set while the server changed it too. The iPhone's change was
-/// applied (it is replayed over the server's); the user may restore the server's.
+/// A label the iPhone set while the server changed it too. The more recent change wins
+/// when the server can tell when it changed the label; otherwise the iPhone's. The user
+/// may switch to the other version.
 struct JournalConflict: Codable, Identifiable, Equatable {
     let id: String
     let messageID: String
@@ -52,6 +59,51 @@ struct JournalConflict: Codable, Identifiable, Equatable {
     let iPhoneAdded: Bool
     /// When the iPhone change was made.
     let changedAt: Date
+    /// The server changed the label later, so its version was kept.
+    var serverWon: Bool? = nil
+    /// When the server changed it, if known.
+    var serverChangedAt: Date? = nil
+
+    var keptServer: Bool { serverWon == true }
+}
+
+/// `POST tags/history`: the labels of messages over time, from the server's record.
+struct LabelHistoryReport: Decodable {
+    struct Change: Decodable {
+        let at: Int64
+        let tags: [String]
+        let op: String?
+    }
+    struct Item: Decodable {
+        let id: String
+        let changes: [Change]
+    }
+    /// The record covers everything after the requested time.
+    let complete: Bool
+    /// Time (ms, server clock) from which the record is complete.
+    let since: Int64
+    /// Server clock when it answered (ms).
+    let now: Int64
+    let messages: [Item]
+}
+
+/// The server's label history, on the iPhone's clock.
+struct JournalTimeline {
+    let report: LabelHistoryReport
+    /// Server clock minus iPhone clock, in ms.
+    let offset: Int64
+
+    func serverTime(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) + offset }
+    func localDate(_ at: Int64) -> Date { Date(timeIntervalSince1970: TimeInterval(at - offset) / 1000) }
+}
+
+/// What a waiting change becomes after checking the server's labels.
+struct JournalPlan: Equatable {
+    /// Requests to send instead (the same one when nothing changes; none when the server
+    /// keeps every label).
+    var entries: [JournalEntry]
+    /// Conflicts the server won, reported now.
+    var kept: [JournalConflict]
 }
 
 /// Changes made offline, kept on this iPhone per server origin (user data, not cache)
@@ -69,6 +121,13 @@ final class OfflineJournal: ObservableObject {
     @Published private(set) var delivered = 0
     /// The server's last known `logical_replay` capability; nil until checked.
     @Published private(set) var logicalReplay: Bool?
+    /// The server keeps timed label history (`label_history`), so the latest change wins.
+    private(set) var labelHistory: Bool?
+    /// Last time the server answered with mail: labels shown were current then.
+    private(set) var lastContact: Date?
+    /// Operation IDs this iPhone delivered recently: the server's history shows them as
+    /// changes, which are not conflicts.
+    private var ownOperations: [String] = []
 
     private var origin: URL?
     private var lastAttempt: Date?
@@ -77,6 +136,9 @@ final class OfflineJournal: ObservableObject {
         var entries: [JournalEntry] = []
         var conflicts: [JournalConflict] = []
         var logicalReplay: Bool?
+        var labelHistory: Bool?
+        var lastContact: Date?
+        var ownOperations: [String]?
     }
 
     /// Loads the journal of a server; changes of other servers are never touched.
@@ -87,12 +149,28 @@ final class OfflineJournal: ObservableObject {
         entries = document.entries
         conflicts = document.conflicts
         logicalReplay = document.logicalReplay
+        labelHistory = document.labelHistory
+        lastContact = document.lastContact
+        ownOperations = document.ownOperations ?? []
     }
 
-    func setLogicalReplay(_ supported: Bool) {
-        guard logicalReplay != supported else { return }
-        logicalReplay = supported
+    /// Server features from `capabilities`.
+    func setFeatures(_ features: [String]) {
+        let replay = features.contains("logical_replay")
+        let history = features.contains("label_history")
+        guard logicalReplay != replay || labelHistory != history else { return }
+        logicalReplay = replay
+        labelHistory = history
         save()
+    }
+
+    /// The server just answered with mail: what is shown is current as of now.
+    func noteContact(_ date: Date = Date()) {
+        let saved = lastContact
+        guard date > (saved ?? .distantPast) else { return }
+        lastContact = date
+        // Saved at most once a minute; a slightly older time is only more careful.
+        if saved.map({ date.timeIntervalSince($0) > 60 }) ?? true { save() }
     }
 
     var waiting: [JournalEntry] { entries.filter { $0.state == .pending } }
@@ -127,7 +205,7 @@ final class OfflineJournal: ObservableObject {
                 id: UUID().uuidString.lowercased(), path: path, ids: chunk,
                 add: effect.add, remove: effect.remove,
                 observed: observed, threads: threads, subjects: subjects,
-                label: label, createdAt: Date()
+                label: label, createdAt: Date(), observedAt: lastContact
             ))
         }
         save()
@@ -198,6 +276,13 @@ final class OfflineJournal: ObservableObject {
 
     // MARK: Review
 
+    /// Drops every change not yet on the server, and the conflict reports.
+    func discardAll() {
+        entries = []
+        conflicts = []
+        save()
+    }
+
     func discard(_ entry: JournalEntry) {
         entries.removeAll { $0.id == entry.id }
         save()
@@ -223,13 +308,15 @@ final class OfflineJournal: ObservableObject {
         save()
     }
 
-    /// Puts the server's version of a conflicting label back, as a new change.
-    func restoreServerVersion(_ conflict: JournalConflict) throws {
-        // No observed labels: restoring is itself never reported as a conflict.
+    /// Switches a conflicting label to the version that was not kept, as a new change:
+    /// the server's when the iPhone's won, the iPhone's when the server's won.
+    func switchVersion(_ conflict: JournalConflict) throws {
+        let add = conflict.keptServer == conflict.iPhoneAdded
+        // No observed labels: this change is itself never reported as a conflict.
         try record(
             path: ["tags"], ids: [conflict.messageID],
-            add: conflict.iPhoneAdded ? [] : [conflict.tag], remove: conflict.iPhoneAdded ? [conflict.tag] : [],
-            summaries: [], label: "Restore server label"
+            add: add ? [conflict.tag] : [], remove: add ? [] : [conflict.tag],
+            summaries: [], label: conflict.keptServer ? "Apply my label" : "Restore server label"
         )
         dismiss(conflict)
     }
@@ -249,8 +336,18 @@ final class OfflineJournal: ObservableObject {
         defer { if sent { delivered += 1 } }
         queue: while let index = entries.firstIndex(where: { $0.state == .pending }) {
             let entry = entries[index]
-            // Read the server's labels first: they are what this change may replace.
-            let found = try? await Self.conflicts(for: entry, server: server)
+            if entry.attempts == 0, entry.resolved != true {
+                // Read the server's labels first: they are what this change may replace.
+                // Before the first delivery only, so the request never changes once sent.
+                let own = Set(ownOperations).union(entries.map(\.id))
+                if let plan = try? await Self.plan(for: entry, server: server, history: labelHistory == true, own: own),
+                   let position = entries.firstIndex(where: { $0.id == entry.id }) {
+                    entries.replaceSubrange(position...position, with: plan.entries)
+                    conflicts += plan.kept
+                    save()
+                    continue queue
+                }
+            }
             entries[index].attempts += 1
             save()
             let outcome: Outcome
@@ -260,7 +357,8 @@ final class OfflineJournal: ObservableObject {
                 let errors = result.updates.flatMap(\.errors)
                 if errors.isEmpty {
                     entries.removeAll { $0.id == entry.id }
-                    conflicts += found ?? []
+                    conflicts += entry.found ?? []
+                    ownOperations = Array((ownOperations + [entry.id]).suffix(500))
                     save()
                     continue queue
                 }
@@ -351,9 +449,9 @@ final class OfflineJournal: ObservableObject {
         return try MailServer.decode(MutationResult.self, from: data)
     }
 
-    /// Labels the server changed since the iPhone saw them, which this entry changes the
-    /// other way. Read before sending, so the server state is the one being replaced.
-    nonisolated static func conflicts(for entry: JournalEntry, server: MailServer) async throws -> [JournalConflict] {
+    /// Checks a change against the server's current labels (and their history, when the
+    /// server keeps one) before it is first sent.
+    nonisolated static func plan(for entry: JournalEntry, server: MailServer, history: Bool, own: Set<String>) async throws -> JournalPlan {
         var current: [String: [String]] = [:]
         for chunk in stride(from: 0, to: entry.ids.count, by: 20).map({ Array(entry.ids[$0..<min($0 + 20, entry.ids.count)]) }) {
             var scope = SearchScope()
@@ -362,27 +460,108 @@ final class OfflineJournal: ObservableObject {
             let snapshot = try await server.search(scope, page: 0, size: 100)
             for message in snapshot.page.messages { current[message.id] = message.tags }
         }
-        return detect(entry, current: current)
-    }
-
-    /// Pure part of conflict detection, for tests.
-    nonisolated static func detect(_ entry: JournalEntry, current: [String: [String]]) -> [JournalConflict] {
-        var found: [JournalConflict] = []
-        for id in entry.ids {
-            guard let observed = entry.observed[id], let now = current[id] else { continue }
-            let changes = entry.add.map { ($0, true) } + entry.remove.map { ($0, false) }
-            for (tag, wanted) in changes {
-                let saw = observed.contains(tag)
-                let has = now.contains(tag)
-                // The server moved this label since the iPhone saw it, and not to what the iPhone wants.
-                guard saw != has, has != wanted else { continue }
-                found.append(JournalConflict(
-                    id: UUID().uuidString, messageID: id, threadID: entry.threads[id] ?? "",
-                    subject: entry.subjects[id] ?? "", tag: tag, iPhoneAdded: wanted, changedAt: entry.createdAt
-                ))
+        var timeline: JournalTimeline?
+        if history, let observedAt = entry.observedAt {
+            // A margin for the two clocks; the answer's `now` gives the actual offset.
+            let since = Int64((observedAt.timeIntervalSince1970 - 300) * 1000)
+            let body = try JSONSerialization.data(withJSONObject: ["ids": entry.ids, "since": max(0, since)] as [String: Any])
+            let asked = Date()
+            if let answer = try? await server.request(["tags", "history"], method: "POST", body: body),
+               let report = try? MailServer.decode(LabelHistoryReport.self, from: answer.0) {
+                let answered = Date()
+                let local = Int64((asked.timeIntervalSince1970 + answered.timeIntervalSince(asked) / 2) * 1000)
+                timeline = JournalTimeline(report: report, offset: report.now - local)
             }
         }
-        return found
+        return plan(entry, current: current, timeline: timeline, own: own)
+    }
+
+    /// Pure part of planning, for tests. Per message and label the change targets:
+    /// - the server already has what the iPhone wants: nothing to decide;
+    /// - the history shows another client changed the label after the iPhone last saw it:
+    ///   a conflict, won by the more recent change; a server win drops that label from
+    ///   the request;
+    /// - no usable history, but the label differs from what the iPhone saw: a conflict
+    ///   the iPhone wins (the time of the server's change is unknown).
+    nonisolated static func plan(_ entry: JournalEntry, current: [String: [String]], timeline: JournalTimeline?, own: Set<String>) -> JournalPlan {
+        let observedAt = entry.observedAt.flatMap { observed in timeline.map { $0.serverTime(observed) } }
+        let usable = timeline.flatMap { timeline in observedAt.map { timeline.report.since <= $0 } } ?? false
+        let histories = Dictionary((timeline?.report.messages ?? []).map { ($0.id, $0.changes) }, uniquingKeysWith: { first, _ in first })
+        var add: [String: [String]] = [:]
+        var remove: [String: [String]] = [:]
+        var kept: [JournalConflict] = []
+        var deferred: [JournalConflict] = []
+        for id in entry.ids {
+            add[id] = entry.add
+            remove[id] = entry.remove
+            guard let observed = entry.observed[id], let now = current[id] else { continue }
+            for (tag, wanted) in entry.add.map({ ($0, true) }) + entry.remove.map({ ($0, false) }) {
+                let saw = observed.contains(tag)
+                let has = now.contains(tag)
+                guard has != wanted else { continue }
+                var lastForeign: Int64?
+                if usable, let observedAt {
+                    var previous: Bool?
+                    for change in histories[id] ?? [] {
+                        let value = change.tags.contains(tag)
+                        if change.at > observedAt, value != (previous ?? saw), !(change.op.map(own.contains) ?? false) {
+                            lastForeign = change.at
+                        }
+                        previous = value
+                    }
+                }
+                var conflict = JournalConflict(
+                    id: UUID().uuidString, messageID: id, threadID: entry.threads[id] ?? "",
+                    subject: entry.subjects[id] ?? "", tag: tag, iPhoneAdded: wanted, changedAt: entry.createdAt
+                )
+                if let lastForeign, let timeline {
+                    conflict.serverChangedAt = timeline.localDate(lastForeign)
+                    if lastForeign > timeline.serverTime(entry.createdAt) {
+                        conflict.serverWon = true
+                        kept.append(conflict)
+                        add[id]?.removeAll { $0 == tag }
+                        remove[id]?.removeAll { $0 == tag }
+                    } else {
+                        deferred.append(conflict)
+                    }
+                } else if saw != has {
+                    deferred.append(conflict)
+                }
+            }
+        }
+        var resolved = entry
+        resolved.resolved = true
+        guard !kept.isEmpty else {
+            resolved.found = deferred.isEmpty ? nil : deferred
+            return JournalPlan(entries: [resolved], kept: [])
+        }
+        // Group the messages that still need the same labels into one request each.
+        var groups: [[String]: [String]] = [:]
+        var order: [[String]] = []
+        for id in entry.ids {
+            let added = add[id] ?? [], removed = remove[id] ?? []
+            guard !added.isEmpty || !removed.isEmpty else { continue }
+            let key = added + ["\u{1F}"] + removed
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(id)
+        }
+        let entries = order.map { key -> JournalEntry in
+            let split = key.firstIndex(of: "\u{1F}") ?? key.count
+            let ids = groups[key] ?? []
+            var part = JournalEntry(
+                id: UUID().uuidString.lowercased(), path: ["tags"], ids: ids,
+                add: Array(key[..<split]), remove: Array(key[min(split + 1, key.count)...]),
+                observed: entry.observed.filter { ids.contains($0.key) },
+                threads: entry.threads.filter { ids.contains($0.key) },
+                subjects: entry.subjects.filter { ids.contains($0.key) },
+                label: entry.label, createdAt: entry.createdAt, observedAt: entry.observedAt
+            )
+            part.resolved = true
+            let found = deferred.filter { ids.contains($0.messageID) }
+            part.found = found.isEmpty ? nil : found
+            return part
+        }
+        return JournalPlan(entries: entries, kept: kept)
     }
 
     // MARK: Storage
@@ -392,7 +571,10 @@ final class OfflineJournal: ObservableObject {
         let url = file(origin)
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Document(entries: entries, conflicts: conflicts, logicalReplay: logicalReplay))
+            let data = try JSONEncoder().encode(Document(
+                entries: entries, conflicts: conflicts, logicalReplay: logicalReplay,
+                labelHistory: labelHistory, lastContact: lastContact, ownOperations: ownOperations
+            ))
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
             // Kept in memory; the next save tries again.

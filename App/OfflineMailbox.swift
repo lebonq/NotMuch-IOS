@@ -319,7 +319,7 @@ enum OfflineMailbox {
 
     static func rows(
         _ conversations: [MailConversation], scope: SearchScope, remembered: Set<String>,
-        now: Date = Date(), calendar: Calendar = .current
+        membership: AccountMembership? = nil, now: Date = Date(), calendar: Calendar = .current
     ) -> [MailboxRow] {
         let query = OfflineQuery.parse(scope.query)
         var rows: [(row: MailboxRow, date: Date?)] = []
@@ -327,8 +327,10 @@ enum OfflineMailbox {
             let messages = conversation.messages.map { (mail: $0, local: OfflineMessage($0)) }
             let results = messages.map { item -> Bool? in
                 let result = query.matches(item.local, now: now, calendar: calendar)
-                // An account's folder/query filter is the server's; locally it stays undecided.
-                return scope.account != nil && result == true ? nil : result
+                // An account's folder/query filter is the server's: the sync records which
+                // messages of the period belong to each account; any other stays undecided.
+                guard let account = scope.account, result == true else { return result }
+                return membership?.contains(item.mail.id, account: account)
             }
             if scope.threaded {
                 let listed = remembered.contains("t:" + conversation.id)
@@ -374,6 +376,21 @@ enum OfflineMailbox {
     /// Whether a failure means the server could not be reached, so saved mail should show.
     static func isUnreachable(_ error: Error) -> Bool {
         error is URLError
+    }
+}
+
+/// Which messages of the synced period belong to each account, as the server listed them,
+/// so account views work offline.
+struct AccountMembership: Codable, Equatable {
+    /// Every message of the period the sync listed.
+    var checked: Set<String> = []
+    /// Message IDs of the period per account.
+    var members: [String: Set<String>] = [:]
+
+    /// Whether a message belongs to an account; nil when the sync did not check it.
+    func contains(_ id: String, account: String) -> Bool? {
+        guard let list = members[account], checked.contains(id) else { return nil }
+        return list.contains(id)
     }
 }
 

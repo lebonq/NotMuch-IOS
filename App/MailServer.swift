@@ -419,17 +419,29 @@ enum SessionStore {
         return try JSONDecoder().decode(MailServer.self, from: data)
     }
 
+    /// Readable once the iPhone was unlocked after starting, so background refresh can
+    /// send offline changes and sync while it is locked. Never leaves this device.
+    private static let accessible = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+
     static func save(_ server: MailServer) throws {
         let data = try JSONEncoder().encode(server)
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let status = SecItemUpdate(
+            query as CFDictionary,
+            [kSecValueData as String: data, kSecAttrAccessible as String: accessible] as CFDictionary
+        )
         if status == errSecItemNotFound {
             var item = query
             item[kSecValueData as String] = data
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            item[kSecAttrAccessible as String] = accessible
             try check(SecItemAdd(item as CFDictionary, nil))
         } else {
             try check(status)
         }
+    }
+
+    /// Moves a session saved by an earlier version to the background-readable class.
+    static func allowBackgroundAccess() {
+        _ = SecItemUpdate(query as CFDictionary, [kSecAttrAccessible as String: accessible] as CFDictionary)
     }
 
     static func clear() throws {

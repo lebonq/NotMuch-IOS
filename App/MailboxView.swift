@@ -32,6 +32,7 @@ struct MailboxView: View {
     @State private var liveWarning: String?
     @State private var pendingRevision: String?
     @State private var disconnecting = false
+    @State private var confirmDisconnect = false
 
     @State private var selecting = false
     @State private var selection: Set<String> = []
@@ -102,6 +103,15 @@ struct MailboxView: View {
         }
         .sheet(item: $composer) { target in
             ComposeView(server: server, target: target, accounts: accounts, onSessionExpired: onSessionExpired)
+        }
+        .confirmationDialog(
+            Self.disconnectQuestion(journal.entries.count), isPresented: $confirmDisconnect, titleVisibility: .visible
+        ) {
+            Button("Keep them on this iPhone") { disconnect(discardChanges: false) }
+            Button("Discard them", role: .destructive) { disconnect(discardChanges: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Kept changes are sent the next time this iPhone connects to this server.")
         }
         .sheet(item: $moveTarget) { target in
             MoveMailView(
@@ -462,13 +472,23 @@ struct MailboxView: View {
             }
             Button("Settings", systemImage: "gearshape") { tab = .settings }
             Button("Disconnect", role: .destructive) {
-                Task {
-                    disconnecting = true
-                    defer { disconnecting = false }
-                    do { try await onDisconnect() } catch { present(error) }
-                }
+                if journal.entries.isEmpty { disconnect(discardChanges: false) } else { confirmDisconnect = true }
             }
             .disabled(disconnecting)
+        }
+    }
+
+    nonisolated static func disconnectQuestion(_ count: Int) -> String {
+        count == 1 ? "1 change made offline is not on the server yet."
+            : "\(count) changes made offline are not on the server yet."
+    }
+
+    private func disconnect(discardChanges: Bool) {
+        if discardChanges { journal.discardAll() }
+        Task {
+            disconnecting = true
+            defer { disconnecting = false }
+            do { try await onDisconnect() } catch { present(error) }
         }
     }
 
@@ -717,7 +737,7 @@ struct MailboxView: View {
                 throw MailError("This server API version is incompatible. Update the server or app.")
             }
             capabilities = available
-            journal.setLogicalReplay(available.features.contains("logical_replay"))
+            journal.setFeatures(available.features)
             async let accountList: [AccountSummary] = server.get(["accounts"])
             async let mailboxList: [Mailbox] = server.get(["mailboxes"])
             async let colors = server.tagColors()
@@ -836,6 +856,7 @@ struct MailboxView: View {
         let session = server.token
         let saved = try? await ConversationCache.shared.saved(session: session)
         let remembered = await ConversationCache.shared.remembered(key: OfflineMailbox.key(requested), session: session)
+        let membership = await ConversationCache.shared.membership(session: session)
         guard !Task.isCancelled, generation == requestGeneration, scope == requested else { return }
         // A prefill never replaces what the server already answered.
         if prefill, !loading || pages != nil || !rows.isEmpty { return }
@@ -843,7 +864,7 @@ struct MailboxView: View {
         if prefill, conversations.isEmpty { return }
         savedConversations = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         savedAnything = !conversations.isEmpty
-        rows = OfflineMailbox.rows(conversations, scope: requested, remembered: remembered)
+        rows = OfflineMailbox.rows(conversations, scope: requested, remembered: remembered, membership: membership)
         pages = nil
         revision = nil
         loadedPage = -1
@@ -861,6 +882,7 @@ struct MailboxView: View {
             Task { await journal.replay(server: server, onSessionExpired: onSessionExpired) }
         }
         offline = false
+        journal.noteContact()
         savedConversations = [:]
         let listing = OfflineMailbox.remembered(results.rows)
         let complete = !results.hasMore

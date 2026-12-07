@@ -27,10 +27,10 @@ struct OfflineChangesView: View {
             }
             if !journal.conflicts.isEmpty {
                 Section {
-                    Text("The server changed these labels while this iPhone was offline. Your iPhone changes were applied; restore the server’s version where you prefer it.")
+                    Text("The server changed these labels while this iPhone was offline. The more recent change was kept; when the server can’t tell when it changed a label, yours is. Switch to the other version where you prefer it.")
                         .font(.footnote).foregroundStyle(Color.nmMuted)
                     ForEach(journal.conflicts) { conflict in conflictRow(conflict) }
-                    Button("Keep all my changes") { journal.dismissAllConflicts() }
+                    Button("Dismiss all") { journal.dismissAllConflicts() }
                 } header: { SectionHeader("Conflicts") }
                 .listRowBackground(Color.nmPanel)
             }
@@ -65,26 +65,43 @@ struct OfflineChangesView: View {
             }
             HStack(spacing: 6) {
                 TagBadge(name: conflict.tag, override: tagColors[conflict.tag])
-                Text(conflict.iPhoneAdded
-                     ? "Added on this iPhone; the server had removed it."
-                     : "Removed on this iPhone; the server had added it.")
+                Text(Self.conflictText(conflict))
                     .font(.system(size: 13)).foregroundStyle(Color.nmSecondary)
             }
-            Text("Your change: " + conflict.changedAt.formatted(date: .abbreviated, time: .shortened))
+            Text(Self.timesText(conflict))
                 .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
             HStack(spacing: 10) {
-                Button { journal.dismiss(conflict) } label: { Text("Keep mine").nmSecondaryButton() }
+                Button { journal.dismiss(conflict) } label: { Text("OK").nmSecondaryButton() }
                     .buttonStyle(.borderless)
                 Button {
                     do {
-                        try journal.restoreServerVersion(conflict)
+                        try journal.switchVersion(conflict)
                         Task { await journal.replay(server: server, force: true) }
                     } catch { self.error = error.localizedDescription }
-                } label: { Text("Restore server version").nmSecondaryButton() }
-                    .buttonStyle(.borderless)
+                } label: {
+                    Text(conflict.keptServer ? "Apply my change" : "Restore server version").nmSecondaryButton()
+                }
+                .buttonStyle(.borderless)
             }
         }
         .padding(.vertical, 4)
+    }
+
+    static func conflictText(_ conflict: JournalConflict) -> String {
+        switch (conflict.keptServer, conflict.iPhoneAdded) {
+        case (false, true): return "Added on this iPhone; the server had removed it. Your change was kept."
+        case (false, false): return "Removed on this iPhone; the server had added it. Your change was kept."
+        case (true, true): return "Added on this iPhone, but the server removed it later. The server\u{2019}s change was kept."
+        case (true, false): return "Removed on this iPhone, but the server added it later. The server\u{2019}s change was kept."
+        }
+    }
+
+    static func timesText(_ conflict: JournalConflict) -> String {
+        var text = "Your change: " + conflict.changedAt.formatted(date: .abbreviated, time: .shortened)
+        if let server = conflict.serverChangedAt {
+            text += " \u{00B7} Server: " + server.formatted(date: .abbreviated, time: .shortened)
+        }
+        return text
     }
 
     private func summaryText(_ entry: JournalEntry) -> String {
