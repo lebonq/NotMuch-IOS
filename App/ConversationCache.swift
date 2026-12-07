@@ -395,7 +395,7 @@ actor ConversationCache {
                 try? manager.removeItem(at: legacy)
             } else {
                 // Readable by background refresh once the iPhone was unlocked after boot.
-                let attributes: [FileAttributeKey: Any] = [.protection: FileProtectionType.completeUntilFirstUserAuthentication]
+                let attributes: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
                 if let files = manager.enumerator(at: target, includingPropertiesForKeys: nil) {
                     for case let file as URL in files {
                         try? manager.setAttributes(attributes, ofItemAtPath: file.path)
