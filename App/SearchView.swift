@@ -90,7 +90,7 @@ struct SearchView: View {
     @ObservedObject private var journal = OfflineJournal.shared
     @State private var savedConversations: [String: MailConversation] = [:]
     @State private var savedAnything = false
-    @State private var knownLabels: [String] = []
+    @State private var serverLabels: [String] = []
     @State private var labelCounts: [String: Int] = [:]
     @FocusState private var fieldFocused: Bool
 
@@ -101,7 +101,7 @@ struct SearchView: View {
     private var activeToken: TagSuggestions.Token? { TagSuggestions.activeToken(in: query) }
     private var suggestions: TagSuggestions.Result? {
         guard let token = activeToken else { return nil }
-        let names = knownLabels.isEmpty ? Array(tagColors.keys) : knownLabels
+        let names = !serverLabels.isEmpty ? serverLabels : (!knownLabels.isEmpty ? knownLabels : Array(tagColors.keys))
         return TagSuggestions.rank(names: names, counts: labelCounts, prefix: token.prefix)
     }
 
@@ -483,7 +483,7 @@ struct SearchView: View {
     @MainActor private func loadLabels() async {
         do {
             let names: [String] = try await server.get(["tags"])
-            knownLabels = names
+            serverLabels = names
             var next: [String: Int] = [:]
             for body in try TagSuggestions.countsBodies(names: names) {
                 let (data, _) = try await server.request(["search", "metadata"], method: "POST", body: body)
