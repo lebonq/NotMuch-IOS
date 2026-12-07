@@ -36,6 +36,53 @@ final class OfflinePolicyTests: XCTestCase {
         XCTAssertEqual(policy.maxBytes, 250 * 1024 * 1024)
     }
 
+    func testSettingsFromOlderVersionsKeepTheirPeriod() throws {
+        let old = Data(#"{"window":{"month":{}},"includeAttachments":false,"limitMB":1000}"#.utf8)
+        let policy = try JSONDecoder().decode(OfflinePolicy.self, from: old)
+        XCTAssertEqual(policy.window, .month)
+        XCTAssertEqual(policy.limitMB, 1000)
+        XCTAssertTrue(policy.attachmentsWifiOnly)
+    }
+
+    func testAttachmentsWaitForWiFiButMailDoesNot() {
+        var policy = OfflinePolicy()
+        policy.window = .month
+        XCTAssertFalse(OfflineSync.downloadsAttachments(policy, metered: false))
+        policy.includeAttachments = true
+        XCTAssertTrue(OfflineSync.downloadsAttachments(policy, metered: false))
+        XCTAssertFalse(OfflineSync.downloadsAttachments(policy, metered: true))
+        policy.attachmentsWifiOnly = false
+        XCTAssertTrue(OfflineSync.downloadsAttachments(policy, metered: true))
+    }
+
+    private func row(_ id: String, thread: String, tags: [String]) -> MailboxRow {
+        let summary = MailSummary(id: id, threadId: thread, subject: "", sender: "", senderName: "", date: nil, tags: tags, snippet: nil)
+        return MailboxRow(id: id, message: summary, count: nil, unread: false)
+    }
+
+    func testThreadStampsFollowMessagesAndLabels() {
+        let base = OfflineSync.stamps([
+            row("m3", thread: "t2", tags: ["inbox"]),
+            row("m1", thread: "t1", tags: ["inbox", "unread"]),
+            row("m2", thread: "t1", tags: ["sent"])
+        ])
+        XCTAssertEqual(base.map(\.threadID), ["t2", "t1"])
+        // Same messages in another order and tag order: same stamp.
+        let reordered = OfflineSync.stamps([
+            row("m2", thread: "t1", tags: ["sent"]),
+            row("m1", thread: "t1", tags: ["unread", "inbox"])
+        ])
+        XCTAssertEqual(reordered.first?.stamp, base[1].stamp)
+        // A label change or a new message changes the stamp.
+        let relabelled = OfflineSync.stamps([row("m1", thread: "t1", tags: ["inbox"]), row("m2", thread: "t1", tags: ["sent"])])
+        XCTAssertNotEqual(relabelled.first?.stamp, base[1].stamp)
+        let grown = OfflineSync.stamps([
+            row("m1", thread: "t1", tags: ["inbox", "unread"]), row("m2", thread: "t1", tags: ["sent"]),
+            row("m4", thread: "t1", tags: ["inbox"])
+        ])
+        XCTAssertNotEqual(grown.first?.stamp, base[1].stamp)
+    }
+
     func testCodableRoundTrip() throws {
         var policy = OfflinePolicy()
         policy.window = .custom(from: now, to: now.addingTimeInterval(3600))

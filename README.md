@@ -9,7 +9,34 @@ code** to fill both fields. Check the displayed server address, then tap
 The app pages through any notmuch search, filtered by account or across All
 accounts, with mailboxes and smart folders from the server. Pull down to
 refresh. Loaded pages always come from one database revision: when mail changes
-while paging, the app reloads them from the first page. The server session is saved in this device’s Keychain. Use
+while paging, the app reloads them from the first page.
+
+**Offline mail.** The iPhone keeps the 50 conversations you opened last. Choose a
+period in **Settings → Offline mail** (1 week, 1 month, 3 months or custom dates)
+to also keep all mail of that period: the app downloads new and changed
+conversations, and removes those that leave the period, when it starts, when the
+server announces new mail, when a network appears and, while it is closed, when iOS
+grants it a background refresh (iOS decides when, from usage, battery and network).
+Optionally it includes attachments up to 10 MB; mail syncs on any network,
+attachments on Wi-Fi only unless you allow cellular. Without a connection,
+mailboxes, account views and Search list the saved mail that belongs to them and open
+it, attachments included when saved. Saved mail lives in the app's own storage, which
+iOS does not empty when space runs low, and is left out of backups.
+
+**Changes made offline.** Without a connection, label changes and actions (archive,
+read/unread, star, junk, trash, mark read on opening) work from the mailbox, Search
+and the reader: they show at once and are kept on this iPhone, then sent in order as
+soon as the server answers, each under its own operation ID so a lost answer never
+applies a change twice. When the server changed the same label of the same message
+meanwhile, the more recent change wins: the server's label history (server
+capability `label_history`) says when it changed it, round trips included. Without
+that history (older server, or a server restarted since this iPhone last saw the
+mail) the iPhone's change wins. Either way a conflict banner lets you switch to the
+other version. Moving mail to a folder and sending still need the server.
+**Disconnect** asks whether to keep changes not yet sent (they are sent the next time
+this iPhone connects to the same server) or discard them.
+
+The server session is saved in this device’s Keychain. Use
 **Disconnect** to remove the saved login from the app.
 
 Tap a message’s sender or subject to open its conversation. The selected

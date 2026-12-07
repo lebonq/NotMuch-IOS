@@ -12,7 +12,13 @@ struct NotMuchRustIOSApp: App {
                 .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { MailBackgroundRefresh.schedule() }
+            if phase == .background {
+                BackgroundRefresh.schedule()
+                MailBackgroundRefresh.schedule()
+            }
+        }
+        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
+            await BackgroundRefresh.run()
         }
         .backgroundTask(.appRefresh(NotificationContract.refreshTask)) {
             await MailBackgroundRefresh.run()
@@ -49,6 +55,7 @@ private struct InboxView: View {
             #endif
             do {
                 if let saved = try SessionStore.load() {
+                    try? SessionStore.allowBackgroundAccess()
                     address = saved.origin.absoluteString
                     server = saved
                 }
@@ -65,6 +72,7 @@ private struct InboxView: View {
         catch let failure as MailError where failure.expired {}
         catch { notice = "Server sign-out could not be confirmed. This iPhone was disconnected. \(error.localizedDescription)" }
         try SessionStore.clear()
+        OfflineSync.shared.configure(server: nil, pageSize: 50, onSessionExpired: nil)
         await MailNotifier.shared.forget()
         self.server = nil
         self.error = notice
@@ -74,6 +82,7 @@ private struct InboxView: View {
 
     private func expireSession(_ failure: MailError) {
         guard let expiredSession = server?.token else { return }
+        OfflineSync.shared.configure(server: nil, pageSize: 50, onSessionExpired: nil)
         server = nil
         do {
             try SessionStore.clear()

@@ -6,6 +6,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>org.notmuchrust.ios.mail-check</string>
+		<string>org.notmuchrust.ios.refresh</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>
