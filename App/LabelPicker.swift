@@ -21,7 +21,8 @@ struct LabelEdit: Equatable {
     var changeCount: Int { add.count + remove.count }
 }
 
-/// Sheet for editing the labels of one message or of the whole conversation.
+/// Sheet for editing the labels of one message or of the whole conversation. Every tag,
+/// inbox included, is an ordinary label here; labels already applied are listed first.
 struct LabelPicker: View {
     let messageTags: [String]
     let conversationTags: [[String]]
@@ -45,16 +46,16 @@ struct LabelPicker: View {
         self.knownLabels = knownLabels
         self.tagColors = tagColors
         self.onApply = onApply
-        _edit = State(initialValue: LabelEdit(initial: Set(MailStyle.userTags(messageTags))))
+        _edit = State(initialValue: LabelEdit(initial: Set(messageTags)))
     }
 
     private var initialSet: Set<String> {
-        if wholeConversation { return Set(conversationTags.flatMap { MailStyle.userTags($0) }) }
-        return Set(MailStyle.userTags(messageTags))
+        if wholeConversation { return Set(conversationTags.flatMap { $0 }) }
+        return Set(messageTags)
     }
 
     private var allNames: Set<String> {
-        initialSet.union(knownLabels.filter { !MailStyle.systemTags.contains($0) }).union(created)
+        initialSet.union(knownLabels).union(created)
     }
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
@@ -68,13 +69,7 @@ struct LabelPicker: View {
 
     private var canCreate: Bool {
         !trimmedQuery.isEmpty
-            && !MailStyle.systemTags.contains(trimmedQuery)
             && !allNames.contains(trimmedQuery)
-    }
-
-    private var systemPresent: [String] {
-        let all = conversationTags.flatMap { $0 } + messageTags
-        return Array(Set(all).intersection(MailStyle.systemTags)).sorted()
     }
 
     private func count(_ name: String) -> Int? {
@@ -131,13 +126,6 @@ struct LabelPicker: View {
                     if !other.isEmpty {
                         SectionHeader("Other")
                         ForEach(other, id: \.self) { row($0) }
-                    }
-                    if !systemPresent.isEmpty {
-                        Text("System: " + systemPresent.joined(separator: " · "))
-                            .font(.footnote)
-                            .foregroundStyle(Color.nmMuted)
-                            .padding(.horizontal, 14)
-                            .padding(.top, 12)
                     }
                 }
             }

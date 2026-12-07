@@ -136,10 +136,8 @@ struct LabelChangesView: View {
     var body: some View {
         NavigationStack {
             List {
-                let userLabels = labels.filter { !MailStyle.systemTags.contains($0) }
-                let systemLabels = labels.filter { MailStyle.systemTags.contains($0) }
                 Section {
-                    ForEach(userLabels, id: \.self) { changeRow($0) }
+                    ForEach(labels, id: \.self) { changeRow($0) }
                     TextField("New label", text: $newLabel)
                         .font(.system(size: 15))
                         .textInputAutocapitalization(.never)
@@ -147,13 +145,6 @@ struct LabelChangesView: View {
                         .nmListField()
                 } header: {
                     SectionHeader("Labels")
-                }
-                if !systemLabels.isEmpty {
-                    Section {
-                        ForEach(systemLabels, id: \.self) { changeRow($0) }
-                    } header: {
-                        SectionHeader("System")
-                    }
                 }
             }
             .listStyle(.plain)
