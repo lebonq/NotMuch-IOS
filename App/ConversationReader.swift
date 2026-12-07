@@ -36,6 +36,8 @@ struct ConversationReader: View {
     @State private var downloadingSource = false
     @State private var preferTextOverride: Bool?
     @State private var labelling = false
+    /// Every label of the mailbox (`GET /tags`), loaded when the label sheet opens.
+    @State private var mailboxLabels: [String] = []
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -123,7 +125,7 @@ struct ConversationReader: View {
                 LabelPicker(
                     messageTags: target.summary.tags,
                     conversationTags: conversation.messages.map { $0.summary.tags },
-                    knownLabels: Array(tagColors.keys),
+                    knownLabels: Array(Set(mailboxLabels).union(tagColors.keys)),
                     tagColors: tagColors,
                     onApply: { whole, add, remove in
                         let ids = whole ? conversation.messages.map(\.id) : [target.id]
@@ -131,6 +133,7 @@ struct ConversationReader: View {
                     }
                 )
                 .presentationDetents([.medium, .large])
+                .task { await loadMailboxLabels() }
             }
         }
         .sheet(item: $sourcePreview) { file in
@@ -343,6 +346,17 @@ struct ConversationReader: View {
             mutationError = error.localizedDescription
         }
         await load()
+    }
+
+    /// Loads every mailbox label for the label sheet. Offline or on error the sheet keeps the
+    /// labels it already knows (coloured ones and those on the conversation).
+    @MainActor private func loadMailboxLabels() async {
+        do {
+            let tags: [String] = try await server.get(["tags"])
+            mailboxLabels = tags
+        } catch {
+            if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
+        }
     }
 
     /// Applies the reading preference to an opened unread message. A database change since
