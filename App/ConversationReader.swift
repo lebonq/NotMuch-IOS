@@ -12,6 +12,8 @@ struct ConversationReader: View {
     var canWrite = false
     var durable = false
     var canMove = false
+    /// Every known label, proposed next to the coloured ones in the label picker.
+    var knownLabels: [String] = []
     var onPrevious: (() -> Void)?
     var onNext: (() -> Void)?
     /// One-based position of this conversation in the list and the list size, when known.
@@ -36,6 +38,8 @@ struct ConversationReader: View {
     @State private var downloadingSource = false
     @State private var preferTextOverride: Bool?
     @State private var labelling = false
+    /// Every label of the mailbox (`GET /tags`), loaded when the label sheet opens.
+    @State private var mailboxLabels: [String] = []
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -123,7 +127,7 @@ struct ConversationReader: View {
                 LabelPicker(
                     messageTags: target.summary.tags,
                     conversationTags: conversation.messages.map { $0.summary.tags },
-                    knownLabels: Array(tagColors.keys),
+                    knownLabels: LabelCatalog.merge(knownLabels, mailboxLabels, Array(tagColors.keys)),
                     tagColors: tagColors,
                     onApply: { whole, add, remove in
                         let ids = whole ? conversation.messages.map(\.id) : [target.id]
@@ -131,6 +135,7 @@ struct ConversationReader: View {
                     }
                 )
                 .presentationDetents([.medium, .large])
+                .task { await loadMailboxLabels() }
             }
         }
         .sheet(item: $sourcePreview) { file in
@@ -345,6 +350,17 @@ struct ConversationReader: View {
         await load()
     }
 
+    /// Loads every mailbox label for the label sheet. Offline or on error the sheet keeps the
+    /// labels it already knows (coloured ones and those on the conversation).
+    @MainActor private func loadMailboxLabels() async {
+        do {
+            let tags: [String] = try await server.get(["tags"])
+            mailboxLabels = tags
+        } catch {
+            if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
+        }
+    }
+
     /// Applies the reading preference to an opened unread message. A database change since
     /// the conversation was read (409 `mail_selection_changed`) reloads it and retries once.
     /// The automatic change offers no undo button: Mark unread restores it explicitly.
@@ -442,6 +458,7 @@ private struct ReaderCard: View {
     /// Indices of this message's attachments saved on this iPhone.
     @State private var savedAttachments: Set<Int> = []
     @State private var attachmentsExpanded = false
+    @State private var recipientsExpanded = false
 
     init(
         server: MailServer, message: OpenedMail, tagColors: [String: String],
@@ -672,14 +689,34 @@ private struct ReaderCard: View {
         return summary.sender.isEmpty ? "Unknown sender" : summary.sender
     }
 
+    /// One tap shows every address in full; another tap folds them back to a single line of names.
     @ViewBuilder private var recipients: some View {
-        if !message.details.to.isEmpty {
-            Text("To: \(message.details.to.joined(separator: ", "))")
+        let to = message.details.to, cc = message.details.cc
+        if !to.isEmpty || !cc.isEmpty {
+            Button {
+                recipientsExpanded.toggle()
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if recipientsExpanded {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !to.isEmpty { Text("To: \(to.joined(separator: ", "))") }
+                            if !cc.isEmpty { Text("Cc: \(cc.joined(separator: ", "))") }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(MailStyle.recipientSummary(to: to, cc: cc))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Image(systemName: recipientsExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.nmFaint)
+                }
                 .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
-        }
-        if !message.details.cc.isEmpty {
-            Text("Cc: \(message.details.cc.joined(separator: ", "))")
-                .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(recipientsExpanded ? "Hide recipients" : "Show all recipients")
         }
     }
 }

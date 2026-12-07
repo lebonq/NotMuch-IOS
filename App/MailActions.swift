@@ -109,6 +109,7 @@ struct LabelChangesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var changes: [String: Change] = [:]
     @State private var newLabel = ""
+    @State private var query = ""
 
     private func changeRow(_ label: String) -> some View {
         let current = changes[label, default: .keep]
@@ -136,10 +137,9 @@ struct LabelChangesView: View {
     var body: some View {
         NavigationStack {
             List {
-                let userLabels = labels.filter { !MailStyle.systemTags.contains($0) }
-                let systemLabels = labels.filter { MailStyle.systemTags.contains($0) }
+                let shown = LabelCatalog.filter(labels, query: query)
                 Section {
-                    ForEach(userLabels, id: \.self) { changeRow($0) }
+                    ForEach(shown, id: \.self) { changeRow($0) }
                     TextField("New label", text: $newLabel)
                         .font(.system(size: 15))
                         .textInputAutocapitalization(.never)
@@ -148,18 +148,12 @@ struct LabelChangesView: View {
                 } header: {
                     SectionHeader("Labels")
                 }
-                if !systemLabels.isEmpty {
-                    Section {
-                        ForEach(systemLabels, id: \.self) { changeRow($0) }
-                    } header: {
-                        SectionHeader("System")
-                    }
-                }
             }
             .listStyle(.plain)
             .environment(\.defaultMinListHeaderHeight, 0)
             .nmScreenBackground()
             .navigationTitle("Labels")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search labels")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

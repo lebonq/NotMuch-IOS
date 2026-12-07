@@ -69,6 +69,7 @@ struct SearchView: View {
     let tagColors: [String: String]
     let onSessionExpired: (MailError) -> Void
     var readerPreferences = ReaderPreferences()
+    var knownLabels: [String] = []
 
     @State private var query = ""
     @State private var results: PagedResults?
@@ -159,7 +160,8 @@ struct SearchView: View {
                     onSessionExpired: onSessionExpired, onCompose: nil,
                     cached: offline ? savedConversations[message.threadId] : nil,
                     preferences: readerPreferences,
-                    canWrite: canWrite && (!offline || journal.available), durable: durable
+                    canWrite: canWrite && (!offline || journal.available), durable: durable,
+                    knownLabels: knownLabels
                 )
                 .id(message.id)
             }
