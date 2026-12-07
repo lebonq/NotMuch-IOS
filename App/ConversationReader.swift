@@ -423,6 +423,8 @@ private struct ReaderCard: View {
     @State private var preview: DownloadedAttachment?
     @State private var downloadError: String?
     @State private var downloading = false
+    /// Indices of this message's attachments saved on this iPhone.
+    @State private var savedAttachments: Set<Int> = []
 
     init(
         server: MailServer, message: OpenedMail, tagColors: [String: String],
@@ -468,6 +470,11 @@ private struct ReaderCard: View {
         .sheet(item: $preview) { file in
             AttachmentPreview(file: file)
         }
+        .task(id: expanded) {
+            guard expanded, !message.details.attachments.isEmpty else { return }
+            savedAttachments = await ConversationCache.shared.savedAttachments(
+                threadID: message.summary.threadId, messageID: message.id, session: server.token)
+        }
     }
 
     @ViewBuilder private var header: some View {
@@ -507,24 +514,26 @@ private struct ReaderCard: View {
         VStack(alignment: .leading, spacing: 10) {
             recipients
             ForEach(message.details.attachments) { attachment in
+                let saved = savedAttachments.contains(attachment.index)
+                let available = saved || !offline
                 Button {
                     Task { await download(attachment) }
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "doc")
                             .font(.title3)
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(available ? Color.accentColor : Color.nmFaint)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(attachment.name.isEmpty ? "Attachment" : attachment.name)
                                 .font(.subheadline)
-                                .foregroundStyle(Color.nmText)
+                                .foregroundStyle(available ? Color.nmText : Color.nmMuted)
                                 .lineLimit(1)
-                            Text(attachment.size.formatted(.byteCount(style: .file)))
+                            Text(attachmentNote(attachment, saved: saved))
                                 .font(.caption)
                                 .foregroundStyle(Color.nmMuted)
                         }
                         Spacer()
-                        Image(systemName: "chevron.right")
+                        Image(systemName: available ? "chevron.right" : "wifi.slash")
                             .font(.footnote)
                             .foregroundStyle(Color.nmFaint)
                     }
@@ -532,7 +541,7 @@ private struct ReaderCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(downloading || offline)
+                .disabled(downloading || !available)
                 Divider()
             }
             if downloading { ProgressView("Opening attachment") }
@@ -565,21 +574,46 @@ private struct ReaderCard: View {
         }
     }
 
-    @MainActor private func download(_ attachment: MailAttachment) async {
-        await download(path: ["messages", message.id, "attachments", String(attachment.index)], name: attachment.name)
+    private func attachmentNote(_ attachment: MailAttachment, saved: Bool) -> String {
+        let size = attachment.size.formatted(.byteCount(style: .file))
+        if saved { return size + " \u{00B7} Saved on this iPhone" }
+        if offline { return size + " \u{00B7} Available with a connection" }
+        return size
     }
 
-    @MainActor private func download(path: [String], name: String) async {
-        guard !downloading else { return }
+    /// Opens a saved copy when there is one; otherwise downloads it and keeps it (up to
+    /// 10 MB) for offline reading.
+    @MainActor private func download(_ attachment: MailAttachment) async {
+        let cache = ConversationCache.shared
+        let thread = message.summary.threadId
+        let name = attachment.name
+        if let data = await cache.attachment(threadID: thread, messageID: message.id, index: attachment.index, session: server.token) {
+            do { preview = try await Task.detached { try DownloadedAttachment(data: data, name: name) }.value }
+            catch { downloadError = error.localizedDescription }
+            return
+        }
+        if let data = await download(path: ["messages", message.id, "attachments", String(attachment.index)], name: name),
+           data.count <= ConversationCache.maxAttachmentBytes {
+            try? await cache.storeAttachment(data, threadID: thread, messageID: message.id, index: attachment.index, session: server.token)
+            savedAttachments.insert(attachment.index)
+        }
+    }
+
+    @discardableResult
+    @MainActor private func download(path: [String], name: String) async -> Data? {
+        guard !downloading else { return nil }
         downloading = true
         downloadError = nil
         defer { downloading = false }
         do {
             let (data, _) = try await server.request(path)
             preview = try await Task.detached { try DownloadedAttachment(data: data, name: name) }.value
+            return data
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
+            else if OfflineMailbox.isUnreachable(error) { downloadError = "This attachment isn’t saved on this iPhone. Open it again with a connection." }
             else { downloadError = error.localizedDescription }
+            return nil
         }
     }
 

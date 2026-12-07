@@ -14,7 +14,7 @@ struct OfflineSettingsView: View {
     @State private var usage = (count: 0, bytes: 0)
     @State private var error: String?
     @State private var confirmClear = false
-    @StateObject private var downloader = OfflineDownloader()
+    @ObservedObject private var sync = OfflineSync.shared
 
     var body: some View {
         Form {
@@ -43,6 +43,8 @@ struct OfflineSettingsView: View {
                 if let query = policy.query(now: Date()) {
                     Text(rangeText).font(.footnote).foregroundStyle(Color.nmMuted)
                     Text(query).font(.footnote.monospaced()).foregroundStyle(Color.nmMuted)
+                    Text("New mail in this period is downloaded automatically, and mail that leaves it is removed. The 50 conversations you opened last are kept too.")
+                        .font(.footnote).foregroundStyle(Color.nmMuted)
                 } else {
                     Text("Keeps the 50 conversations you opened most recently.")
                         .font(.footnote).foregroundStyle(Color.nmMuted)
@@ -50,8 +52,14 @@ struct OfflineSettingsView: View {
             } header: { SectionHeader("Keep on this iPhone") }
             .listRowBackground(Color.nmPanel)
             Section {
-                Toggle("Include attachments", isOn: $policy.includeAttachments).disabled(true)
-                Text("Coming soon").font(.footnote).foregroundStyle(Color.nmMuted)
+                Toggle("Include attachments", isOn: $policy.includeAttachments)
+                    .disabled(policy.window == .recent)
+                Text("Attachments up to 10 MB. Larger ones open only with a connection.")
+                    .font(.footnote).foregroundStyle(Color.nmMuted)
+                Toggle("Sync on Wi-Fi only", isOn: $policy.wifiOnly)
+                    .disabled(policy.window == .recent)
+                Text("On cellular data or a hotspot, automatic sync waits for Wi-Fi. Sync now still works.")
+                    .font(.footnote).foregroundStyle(Color.nmMuted)
                 Picker("Storage limit", selection: $policy.limitMB) {
                     ForEach(OfflinePolicy.limitChoices, id: \.self) { value in
                         Text(value >= 1000 ? "\(value / 1000) GB" : "\(value) MB").tag(value)
@@ -65,18 +73,14 @@ struct OfflineSettingsView: View {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
                     Text(statusText).font(.footnote).foregroundStyle(Color.nmSecondary)
                 }
-                if downloader.running {
-                    ProgressView(value: Double(downloader.done), total: Double(max(downloader.total, 1)))
-                    Button { downloader.cancel() } label: { Text("Cancel").nmSecondaryButton() }
-                        .buttonStyle(.borderless)
+                if sync.running {
+                    ProgressView(value: Double(sync.done), total: Double(max(sync.total, 1)))
                 } else {
-                    Button("Download now") {
-                        downloader.start(server: server, policy: policy, pageSize: pageSize, onSessionExpired: onSessionExpired)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(policy.window == .recent)
+                    Button("Sync now") { sync.start(manual: true) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(policy.window == .recent)
                 }
-                if let note = downloader.message {
+                if let note = sync.message {
                     Text(note).font(.footnote).foregroundStyle(Color.nmMuted)
                 }
                 Button("Clear offline mail", role: .destructive) { confirmClear = true }
@@ -97,15 +101,14 @@ struct OfflineSettingsView: View {
             await refreshUsage()
         }
         .onChange(of: policy) { _, newValue in
+            // Loading the saved settings changes nothing; an edit saves and syncs again.
+            guard newValue != OfflinePolicy.load(origin: server.origin) else { return }
             newValue.save(origin: server.origin)
-            Task {
-                try? await ConversationCache.shared.setLimits(
-                    entries: newValue.maxEntries, bytes: newValue.maxBytes, session: server.token)
-            }
+            sync.restart()
         }
         .onChange(of: from) { _, _ in applyCustom() }
         .onChange(of: to) { _, _ in applyCustom() }
-        .onChange(of: downloader.running) { _, running in
+        .onChange(of: sync.running) { _, running in
             if !running { Task { await refreshUsage() } }
         }
         .confirmationDialog("Clear all offline mail from this iPhone?", isPresented: $confirmClear) {
@@ -121,14 +124,17 @@ struct OfflineSettingsView: View {
     }
 
     private var statusText: String {
-        if downloader.running { return "Downloading \(downloader.done) of \(downloader.total)" }
-        if let failure = downloader.error { return failure }
-        return "Up to date"
+        if policy.window == .recent { return "Keeps the conversations you open" }
+        if sync.running { return sync.total > 0 ? "Syncing \(sync.done) of \(sync.total)" : "Checking for new mail\u{2026}" }
+        if let failure = sync.error { return failure }
+        if sync.waitingForWiFi { return "Waiting for Wi-Fi" }
+        if let last = sync.lastSynced { return "Up to date \u{00B7} " + last.formatted(date: .omitted, time: .shortened) }
+        return "Syncs automatically while the app is open"
     }
 
     private var statusColor: Color {
-        if downloader.running { return Color.nmWarn }
-        if downloader.error != nil { return Color.nmError }
+        if sync.running || sync.waitingForWiFi { return Color.nmWarn }
+        if sync.error != nil { return Color.nmError }
         return Color.nmOK
     }
 
@@ -152,7 +158,7 @@ struct OfflineSettingsView: View {
             }
             .frame(height: 10)
             HStack(spacing: 14) {
-                legend(Color.accentColor, "Messages")
+                legend(Color.accentColor, policy.includeAttachments ? "Mail and attachments" : "Mail")
                 legend(Color.nmRaised, "Free")
             }
             Text(usage.count == 1 ? "1 conversation" : "\(usage.count) conversations").font(.footnote).foregroundStyle(Color.nmMuted)

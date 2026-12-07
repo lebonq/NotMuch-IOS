@@ -9,9 +9,18 @@ code** to fill both fields. Check the displayed server address, then tap
 The app pages through any notmuch search, filtered by account or across All
 accounts, with mailboxes and smart folders from the server. Pull down to
 refresh. Loaded pages always come from one database revision: when mail changes
-while paging, the app reloads them from the first page. Without a connection, each mailbox lists the conversations saved on this iPhone
-(opened recently or downloaded in **Settings → Offline mail**) that belong to it,
-and opens them from the saved copy. Changing labels or moving mail needs the server. The server session is saved in this device’s Keychain. Use
+while paging, the app reloads them from the first page.
+
+**Offline mail.** The iPhone keeps the 50 conversations you opened last. Choose a
+period in **Settings → Offline mail** (1 week, 1 month, 3 months or custom dates)
+to also keep all mail of that period: while the app is open it downloads new and
+changed conversations, and removes those that leave the period, when it starts, when
+the server announces new mail and when a network appears. Optionally it includes
+attachments up to 10 MB and syncs automatically on Wi-Fi only. Without a connection,
+mailboxes and Search list the saved mail that belongs to them and open it, attachments
+included when saved. Changing labels or moving mail needs the server.
+
+The server session is saved in this device’s Keychain. Use
 **Disconnect** to remove the saved login from the app.
 
 Tap a message’s sender or subject to open its conversation. The selected

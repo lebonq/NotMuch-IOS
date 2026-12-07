@@ -1,48 +1,69 @@
 import CryptoKit
 import Foundation
 
+/// What the period sync last left on this iPhone: the conversations it keeps (pinned) and
+/// the server state it matched.
+struct OfflineManifest: Codable, Equatable {
+    struct Entry: Codable, Equatable {
+        /// Changes when a message of the thread inside the period is added, removed or relabelled.
+        var stamp: String
+        /// Size of the saved conversation file.
+        var bytes: Int
+    }
+
+    /// Pinned conversations by thread ID. They stay until they leave the period.
+    var entries: [String: Entry] = [:]
+    /// Database revision, period query and attachment choice of the last complete sync.
+    var revision: String?
+    var query: String?
+    var attachments = false
+}
+
+/// Conversations and attachments saved on this iPhone, per server session.
+///
+/// Two kinds of conversation share one folder: those the period sync pins (kept while
+/// they belong to the chosen period) and those opened recently, which are trimmed to the
+/// newest `recentEntries` within `recentBytes`, attachments included.
 actor ConversationCache {
     static let shared = ConversationCache()
+    static let recentEntries = 50
+    static let recentBytes = 25 * 1024 * 1024
+    /// Larger attachments are never saved for offline reading.
+    static let maxAttachmentBytes = 10 * 1024 * 1024
+
     private var invalidated: Set<String> = []
     /// Decoded saved conversations, reused while their file is unchanged.
     private var decoded: [URL: (date: Date, conversation: MailConversation)] = [:]
-
-    /// Limits come from the offline policy saved for this session; recent-50 / 25 MB by default.
-    func setLimits(entries: Int, bytes: Int, session: String) throws {
-        UserDefaults.standard.set([entries, bytes], forKey: limitsKey(session))
-    }
+    /// Manifests in memory by session hash; `flush` writes them.
+    private var manifests: [String: OfflineManifest] = [:]
 
     func usage(session: String) throws -> (count: Int, bytes: Int) {
         let all = try files(session: session)
-        return (all.count, all.reduce(0) { $0 + $1.size })
+        let attachments = try attachmentFiles(session: session)
+        return (all.count, all.reduce(0) { $0 + $1.size } + attachments.reduce(0) { $0 + $1.size })
     }
 
-    private func limits(session: String) -> (entries: Int, bytes: Int) {
-        if let saved = UserDefaults.standard.array(forKey: limitsKey(session)) as? [Int], saved.count == 2 {
-            return (saved[0], saved[1])
-        }
-        return (OfflinePolicy.recentEntries, OfflinePolicy.recentBytes)
-    }
+    // MARK: Conversations
 
-    private func limitsKey(_ session: String) -> String { "offline-limits." + hash(session) }
-
+    /// Saves a conversation the reader opened. A pinned conversation stays pinned; any other
+    /// joins the recently opened ones.
     func store(_ data: Data, threadID: String, session: String) throws {
         guard !invalidated.contains(hash(session)) else { return }
-        let maxEntries = limits(session: session).entries
-        let maxBytes = limits(session: session).bytes
-        guard data.count <= maxBytes else { throw MailError("This conversation is too large to save offline.") }
-        let directory = directory(for: session)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = file(threadID: threadID, session: session)
-        try data.write(to: url, options: [.atomic, .completeFileProtection])
-
-        var retainedBytes = 0
-        for (index, entry) in try files(session: session).enumerated() {
-            retainedBytes += entry.size
-            if index >= maxEntries || retainedBytes > maxBytes {
-                try FileManager.default.removeItem(at: entry.url)
-            }
+        let pinned = manifest(session: session).entries[threadID] != nil
+        guard pinned || data.count <= Self.recentBytes else {
+            throw MailError("This conversation is too large to save offline.")
         }
+        try writeConversation(data, threadID: threadID, session: session)
+        if pinned {
+            var current = manifest(session: session)
+            current.entries[threadID]?.bytes = data.count
+            manifests[hash(session)] = current
+        }
+        try trimRecent(session: session)
+    }
+
+    func hasConversation(threadID: String, session: String) -> Bool {
+        FileManager.default.fileExists(atPath: file(threadID: threadID, session: session).path)
     }
 
     func read(threadID: String, session: String) throws -> MailConversation? {
@@ -73,6 +94,104 @@ actor ConversationCache {
         }
         decoded = kept
         return (conversations, unreadable)
+    }
+
+    // MARK: Period sync
+
+    func manifest(session: String) -> OfflineManifest {
+        let key = hash(session)
+        if let cached = manifests[key] { return cached }
+        let loaded = read(OfflineManifest.self, name: "manifest.json", session: session) ?? OfflineManifest()
+        manifests[key] = loaded
+        return loaded
+    }
+
+    /// Saves a conversation of the period and keeps it until it leaves the period.
+    func pin(_ data: Data, threadID: String, stamp: String, session: String) throws {
+        guard !invalidated.contains(hash(session)) else { return }
+        try writeConversation(data, threadID: threadID, session: session)
+        var current = manifest(session: session)
+        current.entries[threadID] = .init(stamp: stamp, bytes: data.count)
+        manifests[hash(session)] = current
+    }
+
+    /// Deletes conversations, with their attachments, and forgets their pins.
+    func remove(threadIDs: [String], session: String) throws {
+        var current = manifest(session: session)
+        for threadID in threadIDs {
+            current.entries[threadID] = nil
+            let url = file(threadID: threadID, session: session)
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            try removeAttachments(threadID: threadID, session: session)
+        }
+        manifests[hash(session)] = current
+    }
+
+    /// Without a period, pinned conversations become ordinary recent ones and are trimmed.
+    func unpinAll(session: String) throws {
+        manifests[hash(session)] = OfflineManifest()
+        try flush(session: session)
+        try trimRecent(session: session)
+    }
+
+    func setSyncState(revision: String?, query: String?, attachments: Bool, session: String) {
+        var current = manifest(session: session)
+        current.revision = revision
+        current.query = query
+        current.attachments = attachments
+        manifests[hash(session)] = current
+    }
+
+    func flush(session: String) throws {
+        guard !invalidated.contains(hash(session)) else { return }
+        try write(manifest(session: session), name: "manifest.json", session: session)
+    }
+
+    /// Bytes a conversation's saved attachments take.
+    func attachmentBytes(threadID: String, session: String) throws -> Int {
+        let prefix = hash(threadID) + "_"
+        return try attachmentFiles(session: session)
+            .filter { $0.url.lastPathComponent.hasPrefix(prefix) }
+            .reduce(0) { $0 + $1.size }
+    }
+
+    // MARK: Attachments
+
+    func storeAttachment(_ data: Data, threadID: String, messageID: String, index: Int, session: String) throws {
+        guard !invalidated.contains(hash(session)), data.count <= Self.maxAttachmentBytes else { return }
+        let directory = attachmentDirectory(for: session)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: attachmentFile(threadID: threadID, messageID: messageID, index: index, session: session),
+                       options: [.atomic, .completeFileProtection])
+    }
+
+    func attachment(threadID: String, messageID: String, index: Int, session: String) -> Data? {
+        try? Data(contentsOf: attachmentFile(threadID: threadID, messageID: messageID, index: index, session: session))
+    }
+
+    func hasAttachment(threadID: String, messageID: String, index: Int, session: String) -> Bool {
+        FileManager.default.fileExists(atPath: attachmentFile(threadID: threadID, messageID: messageID, index: index, session: session).path)
+    }
+
+    /// Indices of a message's attachments saved on this iPhone.
+    func savedAttachments(threadID: String, messageID: String, session: String) -> Set<Int> {
+        let prefix = hash(threadID) + "_" + hash(messageID) + "_"
+        let names = (try? attachmentFiles(session: session).map(\.url.lastPathComponent)) ?? []
+        return Set(names.filter { $0.hasPrefix(prefix) }.compactMap { Int($0.dropFirst(prefix.count)) })
+    }
+
+    /// Deletes the attachments of every pinned conversation, when attachments are turned off.
+    func removePinnedAttachments(session: String) throws {
+        for threadID in manifest(session: session).entries.keys {
+            try removeAttachments(threadID: threadID, session: session)
+        }
+    }
+
+    private func removeAttachments(threadID: String, session: String) throws {
+        let prefix = hash(threadID) + "_"
+        for entry in try attachmentFiles(session: session) where entry.url.lastPathComponent.hasPrefix(prefix) {
+            try FileManager.default.removeItem(at: entry.url)
+        }
     }
 
     // MARK: Listings and catalog for offline mailboxes
@@ -131,6 +250,8 @@ actor ConversationCache {
         return try? JSONDecoder().decode(type, from: data)
     }
 
+    // MARK: Clearing
+
     func invalidate(session: String) throws {
         invalidated.insert(hash(session))
         try clear(session: session)
@@ -138,14 +259,55 @@ actor ConversationCache {
 
     func clear(session: String) throws {
         decoded = [:]
+        manifests[hash(session)] = nil
         UserDefaults.standard.removeObject(forKey: listingOrderKey(session))
-        for url in [directory(for: session), indexDirectory(for: session)] where FileManager.default.fileExists(atPath: url.path) {
+        let folders = [directory(for: session), indexDirectory(for: session), attachmentDirectory(for: session)]
+        for url in folders where FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }
     }
 
+    // MARK: Files
+
+    private func writeConversation(_ data: Data, threadID: String, session: String) throws {
+        try FileManager.default.createDirectory(at: directory(for: session), withIntermediateDirectories: true)
+        try data.write(to: file(threadID: threadID, session: session), options: [.atomic, .completeFileProtection])
+    }
+
+    /// Keeps the newest recently opened conversations; pinned ones are not counted.
+    private func trimRecent(session: String) throws {
+        let pinned = Set(manifest(session: session).entries.keys.map(hash))
+        var attachmentSizes: [String: Int] = [:]
+        for entry in try attachmentFiles(session: session) {
+            let owner = String(entry.url.lastPathComponent.prefix { $0 != "_" })
+            attachmentSizes[owner, default: 0] += entry.size
+        }
+        var count = 0
+        var bytes = 0
+        for entry in try files(session: session) {
+            let owner = entry.url.deletingPathExtension().lastPathComponent
+            guard !pinned.contains(owner) else { continue }
+            count += 1
+            bytes += entry.size + attachmentSizes[owner, default: 0]
+            if count > Self.recentEntries || bytes > Self.recentBytes {
+                try FileManager.default.removeItem(at: entry.url)
+                let prefix = owner + "_"
+                for attachment in try attachmentFiles(session: session) where attachment.url.lastPathComponent.hasPrefix(prefix) {
+                    try FileManager.default.removeItem(at: attachment.url)
+                }
+            }
+        }
+    }
+
     private func files(session: String) throws -> [(url: URL, date: Date, size: Int)] {
-        let root = directory(for: session)
+        try listing(directory(for: session))
+    }
+
+    private func attachmentFiles(session: String) throws -> [(url: URL, date: Date, size: Int)] {
+        try listing(attachmentDirectory(for: session))
+    }
+
+    private func listing(_ root: URL) throws -> [(url: URL, date: Date, size: Int)] {
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys))
@@ -160,14 +322,22 @@ actor ConversationCache {
         directory(for: session).appending(path: hash(threadID) + ".json")
     }
 
+    private func attachmentFile(threadID: String, messageID: String, index: Int, session: String) -> URL {
+        attachmentDirectory(for: session).appending(path: hash(threadID) + "_" + hash(messageID) + "_" + String(index))
+    }
+
     private func directory(for session: String) -> URL {
         URL.cachesDirectory.appending(path: "NotMuchOffline").appending(path: hash(session))
     }
 
-    /// Listings and catalog live beside, not inside, the conversation folder, whose every
-    /// file is a saved conversation.
+    /// Listings, catalog and manifest live beside, not inside, the conversation folder,
+    /// whose every file is a saved conversation.
     private func indexDirectory(for session: String) -> URL {
         URL.cachesDirectory.appending(path: "NotMuchOfflineIndex").appending(path: hash(session))
+    }
+
+    private func attachmentDirectory(for session: String) -> URL {
+        URL.cachesDirectory.appending(path: "NotMuchOfflineAttachments").appending(path: hash(session))
     }
 
     private func hash(_ input: String) -> String {

@@ -45,6 +45,8 @@ struct MailboxView: View {
     @State private var offline = false
     /// Saved conversations behind the offline rows, by thread ID, opened without the server.
     @State private var savedConversations: [String: MailConversation] = [:]
+    /// Any conversation at all is saved on this iPhone (for the empty offline message).
+    @State private var savedAnything = false
     @State private var tab = MailTab.mail
     @State private var openedMessage: MailSummary?
     @State private var showDrawer = false
@@ -104,7 +106,14 @@ struct MailboxView: View {
                 onFinished: { Task { await load(reset: true, preservePages: true) } }
             )
         }
-        .task { await loadCatalog() }
+        .task {
+            await loadCatalog()
+            OfflineSync.shared.configure(
+                server: server, pageSize: min(50, capabilities?.limits.searchPageSize ?? 50),
+                onSessionExpired: onSessionExpired
+            )
+            OfflineSync.shared.start()
+        }
         .task(id: scope) {
             rows = []
             pages = nil
@@ -119,6 +128,7 @@ struct MailboxView: View {
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             if loadedPage >= 0 || offline { await load(reset: true, preservePages: true) }
+            OfflineSync.shared.start()
             await followRevisions()
         }
         .onChange(of: openedMessage == nil) { _, closed in
@@ -249,14 +259,18 @@ struct MailboxView: View {
                 Button("Undo last change") { Task { await undo(undoToken) } }
                     .disabled(mutating)
             }
-            if let catalogError {
+            // Offline, one banner or one empty state explains everything; no stacked errors.
+            if let catalogError, !offline {
                 Text(catalogError).foregroundStyle(.red)
                 Button("Reload mailboxes") { Task { await loadCatalog() } }
             }
-            if offline && !loading {
-                Text("No connection to the server. Showing mail saved on this iPhone; pull down to retry.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .listRowBackground(Color.nmBackground)
+            if offline {
+                if !rows.isEmpty {
+                    OfflineBanner(text: loading ? "Connecting\u{2026}" : "Offline \u{00B7} mail saved on this iPhone", onRetry: retry)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 6, trailing: 12))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.nmBackground)
+                }
             } else if let liveWarning {
                 Text(liveWarning).font(.footnote).foregroundStyle(.secondary)
             }
@@ -277,10 +291,15 @@ struct MailboxView: View {
                 ProgressView("Loading mail")
             } else if offline {
                 if rows.isEmpty {
-                    ContentUnavailableView(
-                        "No saved mail here", systemImage: "icloud.slash",
-                        description: Text("Mail you open or download in Settings › Offline mail shows here without a connection.")
+                    OfflineStateView(
+                        title: "You’re offline",
+                        message: OfflineText.emptyMessage(savedAnything: savedAnything, place: title),
+                        onRetry: retry,
+                        settingsTitle: savedAnything ? nil : "Open Settings",
+                        onSettings: savedAnything ? nil : { tab = .settings }
                     )
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.nmBackground)
                 }
             } else if loading {
                 ProgressView("Loading mail")
@@ -664,6 +683,14 @@ struct MailboxView: View {
         }
     }
 
+    private func retry() {
+        Task {
+            await loadCatalog()
+            await load(reset: true, preservePages: true)
+            OfflineSync.shared.start()
+        }
+    }
+
     @MainActor private func apply(_ catalog: OfflineCatalog) {
         accounts = catalog.accounts.map { AccountSummary(name: $0) }
         mailboxes = catalog.mailboxes
@@ -744,6 +771,7 @@ struct MailboxView: View {
         let conversations = saved?.conversations ?? []
         if prefill, conversations.isEmpty { return }
         savedConversations = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        savedAnything = !conversations.isEmpty
         rows = OfflineMailbox.rows(conversations, scope: requested, remembered: remembered)
         pages = nil
         revision = nil
@@ -780,6 +808,8 @@ struct MailboxView: View {
                 try await server.watchRevisions { announced in
                     liveWarning = nil
                     guard announced != revision else { return }
+                    // New mail on the server: bring the saved period up to date too.
+                    OfflineSync.shared.start()
                     if loading { pendingRevision = announced }
                     else { await load(reset: true, preservePages: true) }
                 }

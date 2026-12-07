@@ -57,6 +57,7 @@ private struct InboxView: View {
         catch let failure as MailError where failure.expired {}
         catch { notice = "Server sign-out could not be confirmed. This iPhone was disconnected. \(error.localizedDescription)" }
         try SessionStore.clear()
+        OfflineSync.shared.configure(server: nil, pageSize: 50, onSessionExpired: nil)
         self.server = nil
         self.error = notice
         do { try await ConversationCache.shared.invalidate(session: server.token) }
@@ -65,6 +66,7 @@ private struct InboxView: View {
 
     private func expireSession(_ failure: MailError) {
         guard let expiredSession = server?.token else { return }
+        OfflineSync.shared.configure(server: nil, pageSize: 50, onSessionExpired: nil)
         server = nil
         do {
             try SessionStore.clear()
