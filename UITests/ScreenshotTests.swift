@@ -7,7 +7,7 @@ final class ScreenshotTests: XCTestCase {
     private enum Screen: String, CaseIterable {
         case inbox, mailboxes, reader, labels, compose, outbox, settings
         case details, move, labelManager, smartFolders, contacts, accounts, movesReview
-        case search, drawer, draftsOutbox, labelPicker, offline, connect, newsletter
+        case search, drawer, draftsOutbox, labelPicker, offline, connect, newsletter, attachments
     }
 
     override func setUp() {
@@ -37,6 +37,7 @@ final class ScreenshotTests: XCTestCase {
     func testOffline() throws { try captureBothThemes(.offline) }
     func testConnect() throws { try captureBothThemes(.connect) }
     func testNewsletter() throws { try captureBothThemes(.newsletter) }
+    func testAttachments() throws { try captureBothThemes(.attachments) }
 
     private func captureBothThemes(_ screen: Screen) throws {
         let fixtures = try fixtureText()
@@ -72,19 +73,21 @@ final class ScreenshotTests: XCTestCase {
             row("Studio North", in: app).tap()
             XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
         case .newsletter:
-            // The first message of the conversation is HTML; expand it to show the fitted, edge-to-edge rendering.
+            // The selected first message of this conversation is the HTML newsletter, so it opens expanded.
             row("Studio North", in: app).tap()
-            XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
-            // The HTML message may already be expanded; otherwise expand it from its folded header.
-            if !app.webViews.firstMatch.waitForExistence(timeout: 5) {
-                let first = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio North")).firstMatch
-                XCTAssertTrue(first.waitForExistence(timeout: 10), "HTML message header missing")
-                first.tap()
-            }
-            XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 15), "Formatted message did not load")
-            // Give images and the fit-to-width pass time to settle, then return to the top of the conversation.
+            XCTAssertTrue(
+                element("Plan your next trip", in: app).waitForExistence(timeout: 20),
+                "Formatted newsletter did not render"
+            )
+            // Give images and the fit-to-width pass time to settle.
             Thread.sleep(forTimeInterval: 1.5)
-            app.swipeDown()
+        case .attachments:
+            row("Studio North", in: app).tap()
+            let toggle = app.buttons["Show 5 attachments"]
+            for _ in 0..<6 where !toggle.exists || !toggle.isHittable { app.swipeUp() }
+            XCTAssertTrue(toggle.waitForExistence(timeout: 20), "Attachments row missing")
+            toggle.tap()
+            XCTAssertTrue(element("report.pdf", in: app).waitForExistence(timeout: 5), "Attachment list did not expand")
         case .labels:
             app.buttons["Mail options"].tap()
             app.buttons["Select messages"].tap()

@@ -227,6 +227,7 @@ struct SearchView: View {
             ForEach(group.items) { row in
                 resultRow(row)
                     .listRowBackground(Color.nmBackground)
+                    .onAppear { prefetch(after: row) }
             }
         }
         if loading {
@@ -367,6 +368,14 @@ struct SearchView: View {
             guard generation == mine else { return }
             present(error)
         }
+    }
+
+    /// Starts loading the next page while the last rows are still ahead, so scrolling never
+    /// stops at the end of the list.
+    @MainActor private func prefetch(after row: MailboxRow) {
+        guard let rows = results?.rows, results?.hasMore == true, !loading, error == nil,
+              rows.suffix(MailboxPrefetch.distance).contains(where: { $0.id == row.id }) else { return }
+        Task { await loadMore() }
     }
 
     @MainActor private func loadMore() async {
