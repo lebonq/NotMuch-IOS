@@ -1,0 +1,72 @@
+#if DEBUG
+import Foundation
+
+/// Screenshot and UI-test mode: answers every API request from fixture JSON passed by the
+/// UI test in `NOTMUCH_UI_FIXTURES`, so no server, credentials or real mail are involved.
+/// Compiled only in Debug builds; release IPAs never contain it.
+enum UIFixtureMode {
+    static let environmentKey = "NOTMUCH_UI_FIXTURES"
+
+    static var isActive: Bool { document != nil }
+
+    /// A fixed fake session; the fixture protocol never sends it anywhere.
+    static let server = MailServer(origin: URL(string: "https://fixtures.invalid")!, token: String(repeating: "f", count: 64))
+
+    fileprivate static let document: [String: Any]? = {
+        // NOTMUCH_UI_CONNECT=1 turns fixture mode off so the first-connection screen shows.
+        guard ProcessInfo.processInfo.environment["NOTMUCH_UI_CONNECT"] != "1",
+              let text = ProcessInfo.processInfo.environment[environmentKey] else { return nil }
+        return try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+    }()
+
+    fileprivate static func route(method: String, path: String) -> [String: Any]? {
+        guard let routes = document?["routes"] as? [String: [String: Any]] else { return nil }
+        let parts = path.split(separator: "/").map(String.init)
+        for (key, value) in routes {
+            let pieces = key.split(separator: " ", maxSplits: 1).map(String.init)
+            guard pieces.count == 2, pieces[0] == method else { continue }
+            let expected = pieces[1].split(separator: "/").map(String.init)
+            if expected.count == parts.count, zip(expected, parts).allSatisfy({ $0 == "*" || $0 == $1 }) {
+                return value
+            }
+        }
+        return nil
+    }
+}
+
+final class UIFixtureProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { UIFixtureMode.isActive }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let path = url.path.hasPrefix("/api/v1") ? String(url.path.dropFirst(7)) : url.path
+        let entry = UIFixtureMode.route(method: request.httpMethod ?? "GET", path: path)
+        var headers = ["X-Db-Revision": UIFixtureMode.document?["revision"] as? String ?? "fixture:1"]
+        for (name, value) in entry?["headers"] as? [String: String] ?? [:] { headers[name] = value }
+        let body: Data
+        var status = 200
+        if entry?["sse"] as? Bool == true {
+            headers["Content-Type"] = "text/event-stream"
+            body = Data()
+        } else if let html = entry?["html"] as? String {
+            headers["Content-Type"] = "text/html; charset=utf-8"
+            body = Data(html.utf8)
+        } else if let entry, let json = entry["json"] {
+            headers["Content-Type"] = "application/json"
+            body = (try? JSONSerialization.data(withJSONObject: json, options: [.fragmentsAllowed])) ?? Data()
+        } else {
+            status = 404
+            headers["Content-Type"] = "application/json"
+            body = Data(#"{"error":"No UI fixture for this request."}"#.utf8)
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+        // An event stream stays open, as the server's does; other responses complete.
+        if entry?["sse"] as? Bool != true { client?.urlProtocolDidFinishLoading(self) }
+    }
+
+    override func stopLoading() {}
+}
+#endif

@@ -1,0 +1,782 @@
+{
+ "_comment": "Shared disposable UI fixtures for iPhone and PWA screenshots. Shapes follow protocol/src of the server. No real mail.",
+ "revision": "fixture-uuid:1",
+ "routes": {
+  "GET /session": {
+   "json": {
+    "login": "alex@example.test",
+    "authenticated": true
+   }
+  },
+  "GET /capabilities": {
+   "json": {
+    "api_version": 1,
+    "schema_version": 1,
+    "features": [
+     "durable_compose",
+     "durable_operations",
+     "smart_folders",
+     "logical_replay",
+     "physical_operations",
+     "contact_book"
+    ],
+    "actions": [
+     "archive",
+     "mark_read",
+     "mark_unread",
+     "star",
+     "unstar",
+     "junk",
+     "trash"
+    ],
+    "permissions": [
+     "mail_read",
+     "mail_write",
+     "compose",
+     "admin"
+    ],
+    "limits": {
+     "search_page_size": 50,
+     "query_bytes": 8192
+    }
+   }
+  },
+  "GET /accounts": {
+   "json": [
+    {
+     "name": "Personal",
+     "email": "alex@example.test",
+     "display_name": "Alex",
+     "folder": "personal",
+     "query": null,
+     "sending_profile": "smtp-personal",
+     "sync_profile": "imap-personal",
+     "offline": false,
+     "sending_available": true,
+     "sync_available": true,
+     "dependencies": {
+      "rules": 1,
+      "signature": true,
+      "identity_templates": [],
+      "muted": false
+     }
+    },
+    {
+     "name": "Work",
+     "email": "alex@work.example.test",
+     "display_name": "Alex Martin",
+     "folder": null,
+     "query": "to:work.example.test",
+     "sending_profile": "smtp-work",
+     "sync_profile": "imap-work",
+     "offline": false,
+     "sending_available": true,
+     "sync_available": true,
+     "dependencies": {
+      "rules": 0,
+      "signature": false,
+      "identity_templates": [],
+      "muted": false
+     }
+    }
+   ],
+   "headers": {
+    "ETag": "\"accounts-v1\""
+   }
+  },
+  "GET /mailboxes": {
+   "json": [
+    {
+     "name": "Inbox",
+     "query": "tag:inbox"
+    },
+    {
+     "name": "Unread",
+     "query": "tag:unread"
+    },
+    {
+     "name": "Sent",
+     "query": "tag:sent"
+    },
+    {
+     "name": "All mail",
+     "query": "*"
+    }
+   ]
+  },
+  "GET /preferences": {
+   "json": {
+    "reader": {
+     "prefer_text": false,
+     "fold_quotes": true,
+     "mark_read": "never",
+     "remote_images": "blocked"
+    },
+    "tag_colors": {
+     "project": "#a0379e",
+     "family": "#7f6a1c",
+     "work": "#3b57a8"
+    },
+    "composition": {
+     "signatures": {
+      "Personal": "Alex"
+     },
+     "templates": {},
+     "identity_templates": {}
+    }
+   },
+   "headers": {
+    "ETag": "\"preferences-v1\""
+   }
+  },
+  "GET /smart-folders": {
+   "json": {
+    "version": "fixture-v1",
+    "folders": [
+     {
+      "name": "Projects",
+      "query": "tag:project"
+     }
+    ]
+   }
+  },
+  "GET /search": {
+   "json": {
+    "page": 0,
+    "size": 50,
+    "total": 3,
+    "matched": 3,
+    "skipped": 0,
+    "offset": 0,
+    "slots": [
+     {
+      "start": 0,
+      "end": 1,
+      "skipped": 0
+     },
+     {
+      "start": 1,
+      "end": 2,
+      "skipped": 0
+     },
+     {
+      "start": 2,
+      "end": 3,
+      "skipped": 0
+     }
+    ],
+    "messages": [
+     {
+      "id": "one@example.test",
+      "thread_id": "thread-project",
+      "subject": "Project update",
+      "sender": "studio@example.test",
+      "sender_name": "Studio North",
+      "date": "2026-11-18T09:42:00+00:00",
+      "tags": [
+       "inbox",
+       "unread",
+       "project"
+      ],
+      "thread_parent": null,
+      "recipients": "alex@example.test"
+     },
+     {
+      "id": "two@example.test",
+      "thread_id": "thread-train",
+      "subject": "Weekend train times",
+      "sender": "camille@example.test",
+      "sender_name": "Camille Laurent",
+      "date": "2026-11-17T09:42:00+00:00",
+      "tags": [
+       "inbox",
+       "unread",
+       "family"
+      ],
+      "thread_parent": null,
+      "recipients": "alex@example.test"
+     },
+     {
+      "id": "three@example.test",
+      "thread_id": "thread-build",
+      "subject": "Build complete",
+      "sender": "build@example.test",
+      "sender_name": "Build service",
+      "date": "2026-11-16T09:42:00+00:00",
+      "tags": [
+       "inbox",
+       "work"
+      ],
+      "thread_parent": null,
+      "recipients": "alex@example.test"
+     }
+    ],
+    "thread_stats": [
+     {
+      "thread_id": "thread-project",
+      "messages": 2,
+      "unread": 1,
+      "has_attachment": true
+     },
+     {
+      "thread_id": "thread-train",
+      "messages": 1,
+      "unread": 1,
+      "has_attachment": false
+     },
+     {
+      "thread_id": "thread-build",
+      "messages": 1,
+      "unread": 0,
+      "has_attachment": false
+     }
+    ]
+   }
+  },
+  "GET /threads/*": {
+   "json": {
+    "id": "thread-project",
+    "subject": "Project update",
+    "authors": [
+     "Studio North",
+     "Alex"
+    ],
+    "has_unread": true,
+    "skipped": 0,
+    "messages": [
+     {
+      "id": "one@example.test",
+      "thread_id": "thread-project",
+      "subject": "Project update",
+      "sender": "studio@example.test",
+      "sender_name": "Studio North",
+      "date": "2026-11-18T09:42:00+00:00",
+      "tags": [
+       "inbox",
+       "unread",
+       "project"
+      ],
+      "thread_parent": null,
+      "recipients": "alex@example.test",
+      "details": {
+       "to": [
+        "alex@example.test"
+       ],
+       "cc": [],
+       "attachments": [
+        {
+         "index": 1,
+         "name": "sketches.pdf",
+         "mime_type": "application/pdf",
+         "size": 482113
+        },
+        {
+         "index": 2,
+         "name": "report.pdf",
+         "mime_type": "application/pdf",
+         "size": 96250
+        },
+        {
+         "index": 3,
+         "name": "photo-1.jpg",
+         "mime_type": "image/jpeg",
+         "size": 254300
+        },
+        {
+         "index": 4,
+         "name": "photo-2.jpg",
+         "mime_type": "image/jpeg",
+         "size": 198760
+        },
+        {
+         "index": 5,
+         "name": "budget.xlsx",
+         "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+         "size": 41200
+        }
+       ],
+       "display_warnings": [],
+       "body_error": null,
+       "has_unsubscribe": true
+      },
+      "body": "Here are the first sketches for Thursday. The second option is ready for review.\n\nBest,\nStudio North",
+      "folded_body": "Here are the first sketches for Thursday. The second option is ready for review.",
+      "hidden_lines": 0,
+      "has_html": true
+     },
+     {
+      "id": "reply@example.test",
+      "thread_id": "thread-project",
+      "subject": "Re: Project update",
+      "sender": "alex@example.test",
+      "sender_name": "Alex",
+      "date": "2026-11-18T10:42:00+00:00",
+      "tags": [
+       "inbox",
+       "sent"
+      ],
+      "thread_parent": null,
+      "recipients": "alex@example.test",
+      "details": {
+       "to": [
+        "alex@example.test"
+       ],
+       "cc": [],
+       "attachments": [],
+       "display_warnings": [],
+       "body_error": null,
+       "has_unsubscribe": true
+      },
+      "body": "Thanks! I prefer the second option.\n\n> Here are the first sketches for Thursday.",
+      "folded_body": "Thanks! I prefer the second option.",
+      "hidden_lines": 0,
+      "has_html": false
+     }
+    ]
+   }
+  },
+  "GET /messages/*/html": {
+   "html": "<!doctype html><html><body style=\"margin:0;background:#eef1f6;font-family:-apple-system,Helvetica,sans-serif;color:#1d2433\"><table width=\"600\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:600px;background:#ffffff;margin:0 auto\"><tr><td style=\"background:#0b5fa5;color:#ffffff;padding:18px 24px;font-size:22px;font-weight:bold\">Harbour Rail &middot; Spring Journeys</td></tr><tr><td style=\"background:linear-gradient(135deg,#f2994a,#eb5757);height:220px;text-align:center;color:#ffffff;font-size:34px;font-weight:bold;line-height:220px\">Sunny escapes from 19 EUR</td></tr><tr><td style=\"padding:24px\"><h2 style=\"margin:0 0 8px\">Plan your next trip</h2><p style=\"margin:0;line-height:1.5\">Fictional newsletter used only for UI screenshots. Pick a destination below and book before Friday.</p></td></tr><tr><td><table width=\"600\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:600px\"><tr><td width=\"300\" style=\"width:300px;background:#dff3e4;padding:20px;vertical-align:top\"><b>Coast</b><br>Morning departures, sea view seats.</td><td width=\"300\" style=\"width:300px;background:#fff4d6;padding:20px;vertical-align:top\"><b>Mountains</b><br>Direct trains every hour.</td></tr></table></td></tr><tr><td style=\"background:#1d2433;color:#aab4c8;padding:18px 24px;font-size:12px;text-align:center\">Harbour Rail Example Co. &middot; 1 Sample Street &middot; Unsubscribe</td></tr></table></body></html>",
+   "headers": {
+    "X-Remote-Images-Blocked": "0",
+    "X-Remote-Images-Client": "blocked"
+   }
+  },
+  "GET /tags": {
+   "json": [
+    "inbox",
+    "unread",
+    "project",
+    "family",
+    "work",
+    "sent"
+   ]
+  },
+  "GET /outbox": {
+   "json": [
+    {
+     "id": "queued@example.test",
+     "account": "Work",
+     "to": "team@work.example.test",
+     "subject": "Minutes from Monday",
+     "state": "uncertain",
+     "delivery": "uncertain",
+     "error": "The SMTP server closed the connection after DATA.",
+     "version": "r3",
+     "updated_at": 1794990000,
+     "attempts": 1,
+     "cc": "",
+     "snippet": "Here are the minutes…",
+     "attachment_count": 0
+    }
+   ]
+  },
+  "GET /recovery": {
+   "json": {
+    "items": [
+     {
+      "id": "draft@example.test",
+      "to": "camille@example.test",
+      "subject": "Re: Project update",
+      "state": "recovery",
+      "version": "r1",
+      "error": null
+     }
+    ],
+    "next_offset": null,
+    "snapshot_version": "inventory-1"
+   }
+  },
+  "GET /drafts/*": {
+   "json": {
+    "id": "draft@example.test",
+    "version": 1,
+    "account": "Personal",
+    "to": "camille@example.test",
+    "cc": "",
+    "bcc": "",
+    "subject": "Re: Project update",
+    "body": "Hi Camille,\n\nThe second option looks good to me.\n\nAlex",
+    "body_format": "plain",
+    "attachments": [],
+    "status": "draft",
+    "error": null,
+    "in_reply_to": null,
+    "source_message": null,
+    "source_status": null,
+    "delivery": "unsent"
+   }
+  },
+  "POST /compose/*": {
+   "json": {
+    "draft": {
+     "id": "draft@example.test",
+     "version": 1,
+     "account": "Personal",
+     "to": "camille@example.test",
+     "cc": "",
+     "bcc": "",
+     "subject": "Re: Project update",
+     "body": "Hi Camille,\n\nThe second option looks good to me.\n\nAlex",
+     "body_format": "plain",
+     "attachments": [],
+     "status": "draft",
+     "error": null,
+     "in_reply_to": null,
+     "source_message": null,
+     "source_status": null,
+     "delivery": "unsent"
+    },
+    "warning": null
+   }
+  },
+  "GET /contacts/book": {
+   "json": {
+    "entries": [
+     {
+      "name": "Camille Laurent",
+      "email": "camille@example.test",
+      "additional_emails": []
+     },
+     {
+      "name": "Studio North",
+      "email": "studio@example.test",
+      "additional_emails": []
+     }
+    ],
+    "groups": {
+     "Family": [
+      "camille@example.test"
+     ]
+    }
+   },
+   "headers": {
+    "ETag": "\"contacts-v1\""
+   }
+  },
+  "GET /sync/status": {
+   "json": {
+    "enabled": true,
+    "running": false,
+    "error": null,
+    "outcomes": [
+     {
+      "account": "Personal",
+      "error": null
+     },
+     {
+      "account": "Work",
+      "error": null
+     }
+    ],
+    "configuration_version": "config-1"
+   }
+  },
+  "GET /push/status": {
+   "json": {
+    "configured": false,
+    "enabled": false,
+    "subscriptions": 0,
+    "error": null
+   }
+  },
+  "GET /events": {
+   "sse": true
+  },
+  "POST /search/metadata": {
+   "json": {
+    "queries": [
+     {
+      "name": "Inbox",
+      "total": 3,
+      "unread": 2,
+      "error": null
+     },
+     {
+      "name": "Unread",
+      "total": 2,
+      "unread": 2,
+      "error": null
+     },
+     {
+      "name": "Sent",
+      "total": 1,
+      "unread": 0,
+      "error": null
+     },
+     {
+      "name": "All mail",
+      "total": 4,
+      "unread": 2,
+      "error": null
+     },
+     {
+      "name": "Projects",
+      "total": 2,
+      "unread": 1,
+      "error": null
+     },
+     {
+      "name": "Personal",
+      "total": 2,
+      "unread": 1,
+      "error": null
+     },
+     {
+      "name": "Work",
+      "total": 2,
+      "unread": 1,
+      "error": null
+     }
+    ],
+    "labels": [
+     {
+      "name": "project",
+      "total": 2,
+      "unread": 1,
+      "error": null
+     },
+     {
+      "name": "family",
+      "total": 1,
+      "unread": 1,
+      "error": null
+     },
+     {
+      "name": "work",
+      "total": 1,
+      "unread": 0,
+      "error": null
+     }
+    ]
+   }
+  },
+  "GET /health": {
+   "json": {
+    "status": "ok"
+   }
+  },
+  "GET /accounts/*": {
+   "json": {
+    "name": "Personal",
+    "email": "alex@example.test",
+    "display_name": "Alex",
+    "folder": "personal",
+    "query": null,
+    "sending_profile": "smtp-personal",
+    "sync_profile": "imap-personal",
+    "offline": false,
+    "sending_available": true,
+    "sync_available": true,
+    "dependencies": {
+     "rules": 1,
+     "signature": true,
+     "identity_templates": [],
+     "muted": false
+    }
+   },
+   "headers": {
+    "ETag": "\"account-personal-v1\""
+   }
+  },
+  "GET /account-statistics": {
+   "json": {
+    "shared": 4,
+    "accounts": {
+     "Personal": {
+      "counts": {
+       "total": 2,
+       "unread": 1,
+       "inbox": 2,
+       "sent": 1,
+       "received": [
+        0,
+        1,
+        0,
+        0,
+        2,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        3,
+        0,
+        1
+       ]
+      },
+      "error": null
+     },
+     "Work": {
+      "counts": {
+       "total": 2,
+       "unread": 1,
+       "inbox": 1,
+       "sent": 0,
+       "received": [
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        1,
+        0
+       ]
+      },
+      "error": null
+     }
+    }
+   }
+  },
+  "GET /service-profiles": {
+   "json": [
+    {
+     "id": "smtp-personal",
+     "label": "Personal SMTP",
+     "kind": "sending",
+     "version": "1",
+     "available": true,
+     "permitted_addresses": [
+      "alex@example.test"
+     ]
+    },
+    {
+     "id": "smtp-work",
+     "label": "Work SMTP",
+     "kind": "sending",
+     "version": "1",
+     "available": true,
+     "permitted_addresses": [
+      "alex@work.example.test"
+     ]
+    },
+    {
+     "id": "imap-personal",
+     "label": "Personal IMAP",
+     "kind": "sync",
+     "version": "1",
+     "available": true,
+     "permitted_addresses": []
+    },
+    {
+     "id": "imap-work",
+     "label": "Work IMAP",
+     "kind": "sync",
+     "version": "1",
+     "available": true,
+     "permitted_addresses": []
+    }
+   ]
+  },
+  "GET /rules": {
+   "json": {
+    "Personal": [
+     {
+      "prefix": "list/",
+      "query": null,
+      "tag": "project"
+     }
+    ]
+   },
+   "headers": {
+    "ETag": "\"config-v1\""
+   }
+  },
+  "GET /messages/*/inspection": {
+   "json": {
+    "links": [],
+    "section": "headers",
+    "text": "From: Studio North <studio@example.test>\nTo: alex@example.test\nSubject: Project update\nDate: Wed, 18 Nov 2026 09:42:00 +0000\nMessage-ID: <one@example.test>\nList-Unsubscribe: <https://lists.example.test/unsubscribe/abc123>\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"fixture-boundary\"\n",
+    "parts": [
+     {
+      "index": 1,
+      "parent": null,
+      "mime_type": "multipart/mixed",
+      "disposition": "",
+      "name": null,
+      "size": 483900,
+      "displayed": false
+     },
+     {
+      "index": 2,
+      "parent": 1,
+      "mime_type": "text/plain",
+      "disposition": "inline",
+      "name": null,
+      "size": 212,
+      "displayed": true
+     },
+     {
+      "index": 3,
+      "parent": 1,
+      "mime_type": "application/pdf",
+      "disposition": "attachment",
+      "name": "sketches.pdf",
+      "size": 482113,
+      "displayed": false
+     }
+    ],
+    "next_offset": null,
+    "truncated": false,
+    "error": null
+   }
+  },
+  "GET /messages/*/unsubscribe": {
+   "json": [
+    {
+     "url": "https://lists.example.test/unsubscribe/abc123",
+     "label": "Unsubscribe from Studio North updates"
+    }
+   ]
+  },
+  "GET /messages/*/copies": {
+   "json": {
+    "copies": [
+     {
+      "copy_id": "copy-1",
+      "message_id": "one@example.test",
+      "size": 483900,
+      "label": "Personal / Inbox"
+     },
+     {
+      "copy_id": "copy-2",
+      "message_id": "one@example.test",
+      "size": 483900,
+      "label": "Personal / Archive 2026"
+     }
+    ]
+   }
+  },
+  "GET /mail-folders": {
+   "json": {
+    "folders": [
+     {
+      "id": "folder-inbox",
+      "label": "Personal / Inbox"
+     },
+     {
+      "id": "folder-archive",
+      "label": "Personal / Archive 2026"
+     },
+     {
+      "id": "folder-projects",
+      "label": "Personal / Projects"
+     },
+     {
+      "id": "folder-work",
+      "label": "Work / Inbox"
+     }
+    ],
+    "next_offset": null
+   }
+  }
+ }
+}

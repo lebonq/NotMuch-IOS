@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="4 4 120 120">
+  <!-- iPhone app icon from the desktop logo (packaging/notmuch-rustui.svg in NotMuchRustGui):
+       full-bleed square background, because iOS applies its own rounded mask. -->
+  <rect x="4" y="4" width="120" height="120" fill="#182434"/>
+  <rect x="23" y="33" width="82" height="62" rx="8" fill="#6ab7da"/>
+  <path d="M26 39 64 68 102 39M26 88 49 65M102 88 79 65" fill="none" stroke="#182434" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
