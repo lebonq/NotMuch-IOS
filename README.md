@@ -25,6 +25,24 @@ undo delay runs. A delivery whose response was lost stays in Outbox for review
 and blocks new sends until reviewed. Retrying an uncertain delivery requires
 confirming that you checked Sent.
 
+## New-mail notifications
+
+Open **Settings → Notifications** and turn on **New-mail notifications**. Each
+new message gets its own notification with its sender and subject; tap it to
+open the conversation. Existing mail stays silent. The server decides which
+mail counts, with the same settings as the desktop and the PWA: all mail, the
+inbox or chosen smart folders, muted accounts, quiet hours, and whether the
+sender and subject are shown. An administrator can change them on this screen.
+The server needs `[notifications] enabled = true`; it needs no VAPID key.
+
+A free Apple Account cannot sign apps for Apple's push service, so the app
+checks the server itself. While it is open, new mail is announced within
+seconds. Otherwise iOS runs the check through Background App Refresh, at times
+it chooses, often every 15 minutes to a few hours, and more often when you use
+the app regularly. Keep **Settings → General → Background App Refresh** on for
+NotMuch Rust; quitting the app from the app switcher stops background checks
+until you open it again.
+
 In the public GitHub repository, open **Actions → Build iPhone IPA → Run
 workflow**. On a successful run, download the artifact and extract the IPA.
 The IPA is unsigned. Sign and install it on your iPhone using your Apple

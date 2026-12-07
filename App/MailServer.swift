@@ -107,7 +107,11 @@ struct MailServer: Codable {
         return (data, response)
     }
 
-    func watchRevisions(_ receive: (String) async -> Void) async throws {
+    /// Follows the live stream: `receive` gets each database revision and
+    /// `newMail` each server-authorized new-mail announcement.
+    func watchRevisions(
+        newMail: () async -> Void = {}, _ receive: (String) async -> Void
+    ) async throws {
         let request = try authenticatedRequest(["events"], headers: ["Accept": "text/event-stream"])
         let (bytes, response) = try await Self.transport.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw MailError("Invalid live update response.") }
@@ -121,6 +125,7 @@ struct MailServer: Codable {
             // AsyncBytes.lines omits blank lines. The server emits one data line per event.
             if line.hasPrefix("data: ") {
                 if event == "revision", let id { await receive(id) }
+                if event == "new_mail" { await newMail() }
                 if event == "unavailable" { throw MailError("The server database is temporarily unavailable.") }
                 event = nil
                 id = nil
@@ -432,11 +437,23 @@ enum SessionStore {
         if status == errSecItemNotFound {
             var item = query
             item[kSecValueData as String] = data
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            item[kSecAttrAccessible as String] = accessibility
             try check(SecItemAdd(item as CFDictionary, nil))
         } else {
             try check(status)
         }
+    }
+
+    /// Mail notifications are checked by Background App Refresh, which can run
+    /// while the iPhone is locked. The session stays on this device only.
+    private static let accessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+
+    /// Moves a session saved by an earlier version to the background-readable class.
+    static func allowBackgroundAccess() throws {
+        let status = SecItemUpdate(
+            query as CFDictionary, [kSecAttrAccessible as String: accessibility] as CFDictionary
+        )
+        if status != errSecItemNotFound { try check(status) }
     }
 
     static func clear() throws {
