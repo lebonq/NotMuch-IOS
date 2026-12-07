@@ -21,7 +21,7 @@ final class OfflineJournalTests: XCTestCase {
         let offset: Int64 = 1_000_000
         return JournalTimeline(
             report: LabelHistoryReport(
-                complete: true, since: since + offset, now: 0,
+                complete: true, since: since * 1000 + offset, now: 0,
                 messages: changes.map { id, list in
                     LabelHistoryReport.Item(id: id, changes: list.map { .init(at: $0.0 * 1000 + offset, tags: $0.1, op: $0.2) })
                 }
