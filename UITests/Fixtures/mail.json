@@ -107,7 +107,7 @@
   "GET /preferences": {
    "json": {
     "reader": {
-     "prefer_text": true,
+     "prefer_text": false,
      "fold_quotes": true,
      "mark_read": "never",
      "remote_images": "blocked"
@@ -269,6 +269,30 @@
          "name": "sketches.pdf",
          "mime_type": "application/pdf",
          "size": 482113
+        },
+        {
+         "index": 2,
+         "name": "report.pdf",
+         "mime_type": "application/pdf",
+         "size": 96250
+        },
+        {
+         "index": 3,
+         "name": "photo-1.jpg",
+         "mime_type": "image/jpeg",
+         "size": 254300
+        },
+        {
+         "index": 4,
+         "name": "photo-2.jpg",
+         "mime_type": "image/jpeg",
+         "size": 198760
+        },
+        {
+         "index": 5,
+         "name": "budget.xlsx",
+         "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+         "size": 41200
         }
        ],
        "display_warnings": [],

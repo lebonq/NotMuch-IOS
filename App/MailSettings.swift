@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct ReaderPreferences: Codable, Equatable {
-    var preferText = true
+    /// Matches the server default (`prefer_text = false`): formatted until the server says otherwise.
+    var preferText = false
     var foldQuotes = false
     var markRead = "never"
     var remoteImages = "blocked"
@@ -114,6 +115,15 @@ struct MailSettings: View {
                 }
                 .listRowBackground(Color.nmPanel)
             }
+            Section(header: SectionHeader("Notifications")) {
+                NavigationLink {
+                    NotificationSettingsView(
+                        server: server, capabilities: capabilities, accounts: accounts,
+                        onSessionExpired: onSessionExpired
+                    )
+                } label: { settingsRow("Notifications", "New-mail alerts on this iPhone", "bell") }
+            }
+            .listRowBackground(Color.nmPanel)
             Section(header: SectionHeader("Mail organisation")) {
                 NavigationLink {
                     LabelManagementView(server: server, onChange: onChange, onSessionExpired: onSessionExpired)

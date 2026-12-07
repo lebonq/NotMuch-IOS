@@ -2,8 +2,9 @@ import SwiftUI
 
 @main
 struct NotMuchRustIOSApp: App {
-    @AppStorage("mail-appearance") private var theme = "system"
+    @UIApplicationDelegateAdaptor(MailAppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("mail-appearance") private var theme = "system"
 
     var body: some Scene {
         WindowGroup {
@@ -11,10 +12,16 @@ struct NotMuchRustIOSApp: App {
                 .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { BackgroundRefresh.schedule() }
+            if phase == .background {
+                BackgroundRefresh.schedule()
+                MailBackgroundRefresh.schedule()
+            }
         }
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
             await BackgroundRefresh.run()
+        }
+        .backgroundTask(.appRefresh(NotificationContract.refreshTask)) {
+            await MailBackgroundRefresh.run()
         }
     }
 }
@@ -48,12 +55,12 @@ private struct InboxView: View {
             #endif
             do {
                 if let saved = try SessionStore.load() {
-                    SessionStore.allowBackgroundAccess()
+                    try? SessionStore.allowBackgroundAccess()
                     address = saved.origin.absoluteString
                     server = saved
                 }
             } catch {
-                // An unreadable keychain at launch just means no saved session; show the connect screen quietly.
+                self.error = error.localizedDescription
             }
         }
     }
@@ -66,6 +73,7 @@ private struct InboxView: View {
         catch { notice = "Server sign-out could not be confirmed. This iPhone was disconnected. \(error.localizedDescription)" }
         try SessionStore.clear()
         OfflineSync.shared.configure(server: nil, pageSize: 50, onSessionExpired: nil)
+        await MailNotifier.shared.forget()
         self.server = nil
         self.error = notice
         do { try await ConversationCache.shared.invalidate(session: server.token) }

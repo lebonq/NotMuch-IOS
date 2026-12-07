@@ -10,6 +10,7 @@ struct MailboxView: View {
     let onSessionExpired: (MailError) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var notificationRouter = NotificationRouter.shared
     @State private var scope = SearchScope()
     /// The query being edited; it shows the active query, as the PWA search box does.
     @State private var searchText = "tag:inbox"
@@ -89,7 +90,10 @@ struct MailboxView: View {
                 .overlay(alignment: .leading) { edgeStrip }
                 .tabItem { Label("Mail", systemImage: "envelope") }
                 .tag(MailTab.mail)
-            SearchView(server: server, tagColors: tagColors, onSessionExpired: onSessionExpired)
+            SearchView(
+                server: server, tagColors: tagColors, onSessionExpired: onSessionExpired,
+                readerPreferences: readerPreferences
+            )
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
                 .tag(MailTab.search)
             NavigationStack {
@@ -142,9 +146,20 @@ struct MailboxView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            await checkArrivals()
             if loadedPage >= 0 || offline { await load(reset: true, preservePages: true) }
             OfflineSync.shared.start()
             await followRevisions()
+        }
+        .onReceive(notificationRouter.$target) { target in
+            // A tapped new-mail notification opens its conversation.
+            guard let target else { return }
+            // Consume the request outside this publisher callback.
+            Task { @MainActor in notificationRouter.target = nil }
+            showDrawer = false
+            composer = nil
+            tab = .mail
+            openedMessage = target.summary
         }
         .onChange(of: openedMessage == nil) { _, closed in
             // Without live updates the list would keep showing a message read in the reader as unread.
@@ -252,16 +267,9 @@ struct MailboxView: View {
     }
 
     private var composeButton: some View {
-        Button {
+        GlassActionButton(title: "Compose", systemImage: "square.and.pencil") {
             composer = ComposeTarget(mode: "new", account: scope.account)
-        } label: {
-            Image(systemName: "pencil")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 52, height: 52)
-                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
         }
-        .accessibilityLabel("Compose")
         .padding(.trailing, 20)
         .padding(.bottom, 72)
     }
@@ -316,6 +324,7 @@ struct MailboxView: View {
                 ForEach(group.items) { row in
                     mailRow(row)
                         .listRowBackground(Color.nmBackground)
+                        .onAppear { prefetch(after: row) }
                 }
             }
             if loading && rows.isEmpty {
@@ -876,6 +885,14 @@ struct MailboxView: View {
         error = nil
     }
 
+    /// Starts loading the next page while the last rows are still ahead, so scrolling never
+    /// stops at the end of the list.
+    @MainActor private func prefetch(after row: MailboxRow) {
+        guard hasMore, !loading, error == nil,
+              rows.suffix(MailboxPrefetch.distance).contains(where: { $0.id == row.id }) else { return }
+        Task { await load(reset: false) }
+    }
+
     @MainActor private func show(_ results: PagedResults) {
         if offline || !journal.waiting.isEmpty {
             // The server answers again: send what was changed offline.
@@ -902,7 +919,7 @@ struct MailboxView: View {
     @MainActor private func followRevisions() async {
         while !Task.isCancelled {
             do {
-                try await server.watchRevisions { announced in
+                try await server.watchRevisions(newMail: { await checkArrivals() }) { announced in
                     liveWarning = nil
                     guard announced != revision else { return }
                     // New mail on the server: bring the saved period up to date too.
@@ -920,6 +937,15 @@ struct MailboxView: View {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
+    }
+
+    /// Posts a notification for each new message the server announced since the last check.
+    /// Failures are kept for the notification settings screen.
+    @MainActor private func checkArrivals() async {
+        #if DEBUG
+        if UIFixtureMode.isActive { return }
+        #endif
+        _ = try? await MailNotifier.shared.check(server)
     }
 
     @MainActor private func present(_ failure: Error) {

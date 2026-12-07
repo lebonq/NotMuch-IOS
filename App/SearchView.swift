@@ -68,6 +68,7 @@ struct SearchView: View {
     let server: MailServer
     let tagColors: [String: String]
     let onSessionExpired: (MailError) -> Void
+    var readerPreferences = ReaderPreferences()
 
     @State private var query = ""
     @State private var results: PagedResults?
@@ -157,6 +158,7 @@ struct SearchView: View {
                     server: server, selected: message, tagColors: tagColors,
                     onSessionExpired: onSessionExpired, onCompose: nil,
                     cached: offline ? savedConversations[message.threadId] : nil,
+                    preferences: readerPreferences,
                     canWrite: canWrite && (!offline || journal.available), durable: durable
                 )
                 .id(message.id)
@@ -252,6 +254,7 @@ struct SearchView: View {
             ForEach(group.items) { row in
                 resultRow(row)
                     .listRowBackground(Color.nmBackground)
+                    .onAppear { prefetch(after: row) }
             }
         }
     }
@@ -443,6 +446,14 @@ struct SearchView: View {
         offlineRows = OfflineMailbox.rows(saved, scope: scope, remembered: remembered, membership: membership)
         recent = RecentQueries.push(scope.query, into: recent)
         UserDefaults.standard.set(recent, forKey: recentKey)
+    }
+
+    /// Starts loading the next page while the last rows are still ahead, so scrolling never
+    /// stops at the end of the list.
+    @MainActor private func prefetch(after row: MailboxRow) {
+        guard let rows = results?.rows, results?.hasMore == true, !loading, error == nil,
+              rows.suffix(MailboxPrefetch.distance).contains(where: { $0.id == row.id }) else { return }
+        Task { await loadMore() }
     }
 
     @MainActor private func loadMore() async {

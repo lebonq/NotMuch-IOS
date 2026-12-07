@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import os
 
 struct MailServer: Codable {
     static let cookieName = "__Host-notmuch-session"
@@ -106,7 +107,11 @@ struct MailServer: Codable {
         return (data, response)
     }
 
-    func watchRevisions(_ receive: (String) async -> Void) async throws {
+    /// Follows the live stream: `receive` gets each database revision and
+    /// `newMail` each server-authorized new-mail announcement.
+    func watchRevisions(
+        newMail: () async -> Void = {}, _ receive: (String) async -> Void
+    ) async throws {
         let request = try authenticatedRequest(["events"], headers: ["Accept": "text/event-stream"])
         let (bytes, response) = try await Self.transport.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw MailError("Invalid live update response.") }
@@ -120,6 +125,7 @@ struct MailServer: Codable {
             // AsyncBytes.lines omits blank lines. The server emits one data line per event.
             if line.hasPrefix("data: ") {
                 if event == "revision", let id { await receive(id) }
+                if event == "new_mail" { await newMail() }
                 if event == "unavailable" { throw MailError("The server database is temporarily unavailable.") }
                 event = nil
                 id = nil
@@ -401,6 +407,18 @@ struct MailError: LocalizedError {
     }
 }
 
+enum KeychainReadOutcome: Equatable {
+    case found, empty, failure
+
+    static func classify(_ status: OSStatus) -> KeychainReadOutcome {
+        switch status {
+        case errSecSuccess: return .found
+        case errSecItemNotFound, errSecMissingEntitlement: return .empty
+        default: return .failure
+        }
+    }
+}
+
 enum SessionStore {
     private static let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
@@ -413,35 +431,47 @@ enum SessionStore {
         request[kSecReturnData as String] = true
         var item: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        try check(status)
+        switch KeychainReadOutcome.classify(status) {
+        case .empty:
+            if status == errSecMissingEntitlement {
+                Logger(subsystem: "org.notmuchrust.ios", category: "keychain")
+                    .notice("Keychain unavailable (missing entitlement, \(status)); treating as no saved session.")
+            }
+            return nil
+        case .failure: try check(status)
+        case .found: break
+        }
         guard let data = item as? Data else { throw MailError("The saved session could not be read.") }
         return try JSONDecoder().decode(MailServer.self, from: data)
     }
-
-    /// Readable once the iPhone was unlocked after starting, so background refresh can
-    /// send offline changes and sync while it is locked. Never leaves this device.
-    private static let accessible = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 
     static func save(_ server: MailServer) throws {
         let data = try JSONEncoder().encode(server)
         let status = SecItemUpdate(
             query as CFDictionary,
-            [kSecValueData as String: data, kSecAttrAccessible as String: accessible] as CFDictionary
+            [kSecValueData as String: data, kSecAttrAccessible as String: accessibility] as CFDictionary
         )
         if status == errSecItemNotFound {
             var item = query
             item[kSecValueData as String] = data
-            item[kSecAttrAccessible as String] = accessible
+            item[kSecAttrAccessible as String] = accessibility
             try check(SecItemAdd(item as CFDictionary, nil))
         } else {
             try check(status)
         }
     }
 
+    /// Background App Refresh (mail notifications, offline changes and sync) can run
+    /// while the iPhone is locked, once it was unlocked after starting. The session
+    /// stays on this device only.
+    private static let accessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+
     /// Moves a session saved by an earlier version to the background-readable class.
-    static func allowBackgroundAccess() {
-        _ = SecItemUpdate(query as CFDictionary, [kSecAttrAccessible as String: accessible] as CFDictionary)
+    static func allowBackgroundAccess() throws {
+        let status = SecItemUpdate(
+            query as CFDictionary, [kSecAttrAccessible as String: accessibility] as CFDictionary
+        )
+        if status != errSecItemNotFound { try check(status) }
     }
 
     static func clear() throws {

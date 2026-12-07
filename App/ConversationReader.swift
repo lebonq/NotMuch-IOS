@@ -97,7 +97,7 @@ struct ConversationReader: View {
             }
         }
         .background(Color.nmBackground)
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if let target = targetMessage, !conversationIsOffline || journal.available {
                 actionBar(target)
             }
@@ -185,16 +185,6 @@ struct ConversationReader: View {
         return conversation.messages.last
     }
 
-    private func barButton(_ icon: String, _ title: String) -> some View {
-        VStack(spacing: 2) {
-            Image(systemName: icon).font(.system(size: 20))
-            Text(title).font(.system(size: 10))
-        }
-        .foregroundStyle(Color.nmSecondary)
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .contentShape(Rectangle())
-    }
-
     private func conversationHeader(_ conversation: MailConversation) -> some View {
         let labels = Array(Set(conversation.messages.flatMap { MailStyle.userTags($0.summary.tags) })).sorted()
         let attachments = conversation.messages.reduce(0) { $0 + $1.details.attachments.count }
@@ -217,61 +207,56 @@ struct ConversationReader: View {
     }
 
     private func actionBar(_ message: OpenedMail) -> some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 0) {
-                if canChange {
-                    Button {
-                        Task { await mutate(["actions", MailAction.archive.rawValue], ids: [message.id]) }
-                    } label: { barButton("archivebox", "Archive") }
-                        .disabled(mutating)
-                        .accessibilityLabel("Archive")
-                    Button {
-                        labelling = true
-                    } label: { barButton("tag", "Labels") }
-                        .disabled(mutating)
-                        .accessibilityLabel("Labels")
-                }
-                if let onCompose {
-                    Button { onCompose("reply", message.id) } label: { barButton("arrowshape.turn.up.left", "Reply") }
-                        .accessibilityLabel("Reply")
-                    Button { onCompose("reply_all", message.id) } label: { barButton("arrowshape.turn.up.left.2", "Reply all") }
-                        .accessibilityLabel("Reply all")
-                }
-                Menu {
-                    if let onCompose {
-                        Button("Forward", systemImage: "arrowshape.turn.up.right") { onCompose("forward", message.id) }
-                        Divider()
-                    }
-                    if canChange {
-                        ForEach(MailAction.allCases, id: \.self) { action in
-                            Button(action.title, systemImage: action.symbol) {
-                                Task { await mutate(["actions", action.rawValue], ids: [message.id]) }
-                            }
-                        }
-                        Divider()
-                    }
-                    Button("Message details…", systemImage: "info.circle") { showDetails = true }
-                    if canWrite && canMove && !conversationIsOffline {
-                        Button("Move to folder…", systemImage: "folder") { moving = true }
-                    }
-                    Button("View message source", systemImage: "doc.text.magnifyingglass") {
-                        Task { await openSource(message.id) }
-                    }
-                    .disabled(downloadingSource)
-                    if message.hasHtml {
-                        Divider()
-                        Picker("Message format", selection: preferTextBinding) {
-                            Text("Text").tag(true)
-                            Text("Formatted").tag(false)
-                        }
-                    }
-                } label: { barButton("ellipsis.circle", "More") }
-                    .accessibilityLabel("Message actions")
+        GlassBar {
+            if canChange {
+                Button {
+                    Task { await mutate(["actions", MailAction.archive.rawValue], ids: [message.id]) }
+                } label: { GlassBarIcon("archivebox") }
+                    .disabled(mutating)
+                    .accessibilityLabel("Archive")
+                Button {
+                    labelling = true
+                } label: { GlassBarIcon("tag") }
+                    .disabled(mutating)
+                    .accessibilityLabel("Labels")
             }
-            .padding(.horizontal, 8)
+            if let onCompose {
+                Button { onCompose("reply", message.id) } label: { GlassBarIcon("arrowshape.turn.up.left") }
+                    .accessibilityLabel("Reply")
+                Button { onCompose("reply_all", message.id) } label: { GlassBarIcon("arrowshape.turn.up.left.2") }
+                    .accessibilityLabel("Reply all")
+            }
+            Menu {
+                if let onCompose {
+                    Button("Forward", systemImage: "arrowshape.turn.up.right") { onCompose("forward", message.id) }
+                    Divider()
+                }
+                if canChange {
+                    ForEach(MailAction.allCases, id: \.self) { action in
+                        Button(action.title, systemImage: action.symbol) {
+                            Task { await mutate(["actions", action.rawValue], ids: [message.id]) }
+                        }
+                    }
+                    Divider()
+                }
+                Button("Message details…", systemImage: "info.circle") { showDetails = true }
+                if canWrite && canMove && !conversationIsOffline {
+                    Button("Move to folder…", systemImage: "folder") { moving = true }
+                }
+                Button("View message source", systemImage: "doc.text.magnifyingglass") {
+                    Task { await openSource(message.id) }
+                }
+                .disabled(downloadingSource)
+                if message.hasHtml {
+                    Divider()
+                    Picker("Message format", selection: preferTextBinding) {
+                        Text("Text").tag(true)
+                        Text("Formatted").tag(false)
+                    }
+                }
+            } label: { GlassBarIcon("ellipsis") }
+                .accessibilityLabel("Message actions")
         }
-        .background(Color.nmPanel)
     }
 
     @MainActor private func openSource(_ id: String) async {
@@ -451,12 +436,12 @@ private struct ReaderCard: View {
     @State private var expanded: Bool
     @State private var showFullBody: Bool
     @State private var automaticReadAttempted = false
-    @State private var formatted = false
     @State private var preview: DownloadedAttachment?
     @State private var downloadError: String?
     @State private var downloading = false
     /// Indices of this message's attachments saved on this iPhone.
     @State private var savedAttachments: Set<Int> = []
+    @State private var attachmentsExpanded = false
 
     init(
         server: MailServer, message: OpenedMail, tagColors: [String: String],
@@ -495,9 +480,6 @@ private struct ReaderCard: View {
             guard !Task.isCancelled else { return }
             automaticReadAttempted = true
             await onAutomaticRead()
-        }
-        .sheet(isPresented: $formatted) {
-            FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired)
         }
         .sheet(item: $preview) { file in
             AttachmentPreview(file: file)
@@ -545,47 +527,80 @@ private struct ReaderCard: View {
     private var expandedContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             recipients
-            ForEach(message.details.attachments) { attachment in
-                let saved = savedAttachments.contains(attachment.index)
-                let available = saved || !offline
-                Button {
-                    Task { await download(attachment) }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "doc")
-                            .font(.title3)
-                            .foregroundStyle(available ? Color.accentColor : Color.nmFaint)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(attachment.name.isEmpty ? "Attachment" : attachment.name)
-                                .font(.subheadline)
-                                .foregroundStyle(available ? Color.nmText : Color.nmMuted)
-                                .lineLimit(1)
-                            Text(attachmentNote(attachment, saved: saved))
-                                .font(.caption)
-                                .foregroundStyle(Color.nmMuted)
-                        }
-                        Spacer()
-                        Image(systemName: available ? "chevron.right" : "wifi.slash")
-                            .font(.footnote)
-                            .foregroundStyle(Color.nmFaint)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(downloading || !available)
-                Divider()
-            }
             if downloading { ProgressView("Opening attachment") }
             if let downloadError { Text(downloadError).foregroundStyle(Color.nmError) }
             if message.hasHtml, !offline, !preferText {
-                FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired, embedded: true)
-                Button("Open formatted message full screen") { formatted = true }
+                FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired)
             } else {
                 plainText
             }
+            attachmentList
         }
         .padding(.top, 8)
+    }
+
+    @ViewBuilder private var attachmentList: some View {
+        let items = message.details.attachments
+        if items.count >= 3 {
+            let total = items.reduce(0) { $0 + $1.size }
+            Button {
+                attachmentsExpanded.toggle()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "paperclip")
+                        .foregroundStyle(Color.accentColor)
+                    Text("\(items.count) attachments · \(total.formatted(.byteCount(style: .file)))")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.nmText)
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: attachmentsExpanded ? "chevron.up" : "chevron.down")
+                        .font(.footnote)
+                        .foregroundStyle(Color.nmFaint)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.nmRaised))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(attachmentsExpanded ? "Hide attachments" : "Show \(items.count) attachments")
+            if attachmentsExpanded {
+                ForEach(items) { attachment in attachmentRow(attachment) }
+            }
+        } else {
+            ForEach(items) { attachment in attachmentRow(attachment) }
+        }
+    }
+
+    private func attachmentRow(_ attachment: MailAttachment) -> some View {
+        let saved = savedAttachments.contains(attachment.index)
+        let available = saved || !offline
+        return Button {
+            Task { await download(attachment) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: available ? "doc" : "wifi.slash")
+                    .foregroundStyle(available ? Color.accentColor : Color.nmFaint)
+                Text(attachment.name.isEmpty ? "Attachment" : attachment.name)
+                    .font(.subheadline)
+                    .foregroundStyle(available ? Color.nmText : Color.nmMuted)
+                    .lineLimit(1)
+                Spacer()
+                Text(attachmentNote(attachment, saved: saved))
+                    .font(.caption)
+                    .foregroundStyle(Color.nmMuted)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.nmRaised))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(downloading || !available)
     }
 
     @ViewBuilder private var plainText: some View {
