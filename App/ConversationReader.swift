@@ -422,6 +422,7 @@ private struct ReaderCard: View {
     @State private var preview: DownloadedAttachment?
     @State private var downloadError: String?
     @State private var downloading = false
+    @State private var attachmentsExpanded = false
 
     init(
         server: MailServer, message: OpenedMail, tagColors: [String: String],
@@ -502,35 +503,6 @@ private struct ReaderCard: View {
     private var expandedContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             recipients
-            ForEach(message.details.attachments) { attachment in
-                Button {
-                    Task { await download(attachment) }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "doc")
-                            .font(.title3)
-                            .foregroundStyle(Color.accentColor)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(attachment.name.isEmpty ? "Attachment" : attachment.name)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.nmText)
-                                .lineLimit(1)
-                            Text(attachment.size.formatted(.byteCount(style: .file)))
-                                .font(.caption)
-                                .foregroundStyle(Color.nmMuted)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.footnote)
-                            .foregroundStyle(Color.nmFaint)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(downloading || offline)
-                Divider()
-            }
             if downloading { ProgressView("Opening attachment") }
             if let downloadError { Text(downloadError).foregroundStyle(Color.nmError) }
             if message.hasHtml, !offline, !preferText {
@@ -538,8 +510,70 @@ private struct ReaderCard: View {
             } else {
                 plainText
             }
+            attachmentList
         }
         .padding(.top, 8)
+    }
+
+    @ViewBuilder private var attachmentList: some View {
+        let items = message.details.attachments
+        if items.count >= 3 {
+            let total = items.reduce(0) { $0 + $1.size }
+            Button {
+                attachmentsExpanded.toggle()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "paperclip")
+                        .foregroundStyle(Color.accentColor)
+                    Text("\(items.count) attachments · \(total.formatted(.byteCount(style: .file)))")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.nmText)
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: attachmentsExpanded ? "chevron.up" : "chevron.down")
+                        .font(.footnote)
+                        .foregroundStyle(Color.nmFaint)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.nmRaised))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(attachmentsExpanded ? "Hide attachments" : "Show \(items.count) attachments")
+            if attachmentsExpanded {
+                ForEach(items) { attachment in attachmentRow(attachment) }
+            }
+        } else {
+            ForEach(items) { attachment in attachmentRow(attachment) }
+        }
+    }
+
+    private func attachmentRow(_ attachment: MailAttachment) -> some View {
+        Button {
+            Task { await download(attachment) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "doc")
+                    .foregroundStyle(Color.accentColor)
+                Text(attachment.name.isEmpty ? "Attachment" : attachment.name)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.nmText)
+                    .lineLimit(1)
+                Spacer()
+                Text(attachment.size.formatted(.byteCount(style: .file)))
+                    .font(.caption)
+                    .foregroundStyle(Color.nmMuted)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.nmRaised))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(downloading || offline)
     }
 
     @ViewBuilder private var plainText: some View {
