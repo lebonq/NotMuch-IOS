@@ -19,12 +19,13 @@ struct OfflinePolicy: Codable, Equatable {
     var window: Window = .recent
     var includeAttachments = false
     var limitMB = 500
-    /// Sync automatically only on networks that are not metered (Wi-Fi, not cellular or a hotspot).
-    var wifiOnly = false
+    /// Download attachments only on networks that are not metered (Wi-Fi, not cellular or a
+    /// hotspot). Mail itself syncs on any network.
+    var attachmentsWifiOnly = true
 
     init() {}
 
-    private enum CodingKeys: String, CodingKey { case window, includeAttachments, limitMB, wifiOnly }
+    private enum CodingKeys: String, CodingKey { case window, includeAttachments, limitMB, attachmentsWifiOnly }
 
     /// Settings saved by older versions lack newer keys; they keep their defaults.
     init(from decoder: Decoder) throws {
@@ -32,7 +33,7 @@ struct OfflinePolicy: Codable, Equatable {
         window = try values.decodeIfPresent(Window.self, forKey: .window) ?? .recent
         includeAttachments = try values.decodeIfPresent(Bool.self, forKey: .includeAttachments) ?? false
         limitMB = try values.decodeIfPresent(Int.self, forKey: .limitMB) ?? 500
-        wifiOnly = try values.decodeIfPresent(Bool.self, forKey: .wifiOnly) ?? false
+        attachmentsWifiOnly = try values.decodeIfPresent(Bool.self, forKey: .attachmentsWifiOnly) ?? true
     }
 
     /// A notmuch query for the window, or nil when only the recently opened conversations are kept.
@@ -103,7 +104,7 @@ final class OfflineSync: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var message: String?
     @Published private(set) var lastSynced: Date?
-    /// The network is up but metered, and the policy syncs on Wi-Fi only.
+    /// Attachments wait for Wi-Fi: the network is metered and the policy keeps them for Wi-Fi.
     @Published private(set) var waitingForWiFi = false
 
     private var server: MailServer?
@@ -138,8 +139,9 @@ final class OfflineSync: ObservableObject {
         task?.cancel()
     }
 
-    /// Starts a sync. `manual` (the Sync now button) ignores the Wi-Fi-only setting and
-    /// checks every conversation even when the server revision did not change.
+    /// Starts a sync. `manual` (the Sync now button) checks every conversation even when
+    /// the server revision did not change. Mail syncs on any network; attachments follow
+    /// the Wi-Fi-only setting.
     func start(manual: Bool = false) {
         guard let server else { return }
         if running {
@@ -147,9 +149,10 @@ final class OfflineSync: ObservableObject {
             againManual = againManual || manual
             return
         }
+        if !manual && !online { return }
         let policy = OfflinePolicy.load(origin: server.origin)
-        waitingForWiFi = !manual && policy.wifiOnly && metered && policy.window != .recent
-        if !manual && (!online || waitingForWiFi) { return }
+        let attachments = Self.downloadsAttachments(policy, metered: metered)
+        waitingForWiFi = policy.includeAttachments && !attachments && policy.window != .recent
         running = true
         done = 0
         total = 0
@@ -158,7 +161,9 @@ final class OfflineSync: ObservableObject {
         let size = pageSize
         task = Task { [weak self] in
             do {
-                let stopped = try await Self.run(server: server, policy: policy, pageSize: size, force: manual) { done, total in
+                let stopped = try await Self.run(
+                    server: server, policy: policy, attachments: attachments, pageSize: size, force: manual
+                ) { done, total in
                     self?.done = done
                     self?.total = total
                 }
@@ -200,9 +205,17 @@ final class OfflineSync: ObservableObject {
         let becameUsable = online && (!self.online || (self.metered && !metered))
         self.online = online
         self.metered = metered
-        let policy = server.map { OfflinePolicy.load(origin: $0.origin) }
-        waitingForWiFi = online && metered && policy?.wifiOnly == true && policy?.window != .recent
+        if let policy = server.map({ OfflinePolicy.load(origin: $0.origin) }) {
+            waitingForWiFi = policy.includeAttachments && policy.window != .recent
+                && !Self.downloadsAttachments(policy, metered: metered)
+        }
+        // Back online, or Wi-Fi replaced cellular: mail and waiting attachments catch up.
         if becameUsable { start() }
+    }
+
+    /// Whether this sync downloads attachments: chosen, and allowed on this network.
+    nonisolated static func downloadsAttachments(_ policy: OfflinePolicy, metered: Bool) -> Bool {
+        policy.includeAttachments && !(policy.attachmentsWifiOnly && metered)
     }
 
     /// Stamps per thread from a message listing, in listing order (newest first). A stamp
@@ -224,7 +237,7 @@ final class OfflineSync: ObservableObject {
 
     /// Returns true when it stopped because the storage limit was reached.
     nonisolated private static func run(
-        server: MailServer, policy: OfflinePolicy, pageSize: Int, force: Bool,
+        server: MailServer, policy: OfflinePolicy, attachments: Bool, pageSize: Int, force: Bool,
         progress: @escaping @MainActor (Int, Int) -> Void
     ) async throws -> Bool {
         let cache = ConversationCache.shared
@@ -241,7 +254,8 @@ final class OfflineSync: ObservableObject {
         // 1. List every message of the period, page by page.
         let first = try await server.search(scope, page: 0, size: pageSize)
         if !force, first.revision == manifest.revision, manifest.query == query,
-           manifest.attachments == policy.includeAttachments {
+           manifest.attachments == attachments {
+            // Nothing changed, and attachments that waited for Wi-Fi are not due yet.
             return false
         }
         var pages = PagedResults(threaded: false)
@@ -291,7 +305,7 @@ final class OfflineSync: ObservableObject {
                 used += data.count
                 conversation = opened
             }
-            if policy.includeAttachments {
+            if attachments {
                 if conversation == nil { conversation = try await cache.read(threadID: thread.threadID, session: session) }
                 for mail in conversation?.messages ?? [] {
                     for attachment in mail.details.attachments where attachment.size <= ConversationCache.maxAttachmentBytes {
@@ -315,7 +329,7 @@ final class OfflineSync: ObservableObject {
         }
         await cache.setSyncState(
             revision: consistent ? snapshot.revision : nil, query: query,
-            attachments: policy.includeAttachments, session: session
+            attachments: attachments, session: session
         )
         return false
     }

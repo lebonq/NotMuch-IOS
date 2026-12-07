@@ -41,7 +41,18 @@ final class OfflinePolicyTests: XCTestCase {
         let policy = try JSONDecoder().decode(OfflinePolicy.self, from: old)
         XCTAssertEqual(policy.window, .month)
         XCTAssertEqual(policy.limitMB, 1000)
-        XCTAssertFalse(policy.wifiOnly)
+        XCTAssertTrue(policy.attachmentsWifiOnly)
+    }
+
+    func testAttachmentsWaitForWiFiButMailDoesNot() {
+        var policy = OfflinePolicy()
+        policy.window = .month
+        XCTAssertFalse(OfflineSync.downloadsAttachments(policy, metered: false))
+        policy.includeAttachments = true
+        XCTAssertTrue(OfflineSync.downloadsAttachments(policy, metered: false))
+        XCTAssertFalse(OfflineSync.downloadsAttachments(policy, metered: true))
+        policy.attachmentsWifiOnly = false
+        XCTAssertTrue(OfflineSync.downloadsAttachments(policy, metered: true))
     }
 
     private func row(_ id: String, thread: String, tags: [String]) -> MailboxRow {

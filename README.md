@@ -16,7 +16,7 @@ period in **Settings → Offline mail** (1 week, 1 month, 3 months or custom dat
 to also keep all mail of that period: while the app is open it downloads new and
 changed conversations, and removes those that leave the period, when it starts, when
 the server announces new mail and when a network appears. Optionally it includes
-attachments up to 10 MB and syncs automatically on Wi-Fi only. Without a connection,
+attachments up to 10 MB; mail syncs on any network, attachments on Wi-Fi only unless you allow cellular. Without a connection,
 mailboxes and Search list the saved mail that belongs to them and open it, attachments
 included when saved. Changing labels or moving mail needs the server.
 

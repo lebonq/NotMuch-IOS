@@ -56,9 +56,9 @@ struct OfflineSettingsView: View {
                     .disabled(policy.window == .recent)
                 Text("Attachments up to 10 MB. Larger ones open only with a connection.")
                     .font(.footnote).foregroundStyle(Color.nmMuted)
-                Toggle("Sync on Wi-Fi only", isOn: $policy.wifiOnly)
-                    .disabled(policy.window == .recent)
-                Text("On cellular data or a hotspot, automatic sync waits for Wi-Fi. Sync now still works.")
+                Toggle("Attachments on Wi-Fi only", isOn: $policy.attachmentsWifiOnly)
+                    .disabled(policy.window == .recent || !policy.includeAttachments)
+                Text("Mail syncs on Wi-Fi and cellular data. On cellular or a hotspot, attachments wait for Wi-Fi.")
                     .font(.footnote).foregroundStyle(Color.nmMuted)
                 Picker("Storage limit", selection: $policy.limitMB) {
                     ForEach(OfflinePolicy.limitChoices, id: \.self) { value in
@@ -127,7 +127,7 @@ struct OfflineSettingsView: View {
         if policy.window == .recent { return "Keeps the conversations you open" }
         if sync.running { return sync.total > 0 ? "Syncing \(sync.done) of \(sync.total)" : "Checking for new mail\u{2026}" }
         if let failure = sync.error { return failure }
-        if sync.waitingForWiFi { return "Waiting for Wi-Fi" }
+        if sync.waitingForWiFi { return "Mail up to date \u{00B7} attachments wait for Wi-Fi" }
         if let last = sync.lastSynced { return "Up to date \u{00B7} " + last.formatted(date: .omitted, time: .shortened) }
         return "Syncs automatically while the app is open"
     }
