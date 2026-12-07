@@ -42,6 +42,23 @@ enum LabelHex {
     }
 }
 
+/// Pure helpers for label name lists.
+enum LabelCatalog {
+    /// Union of the lists without empty names, sorted case-insensitively.
+    static func merge(_ lists: [String]...) -> [String] {
+        Set(lists.joined().filter { !$0.isEmpty }).sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }
+    }
+
+    /// Names containing the trimmed query, ignoring case; all names for a blank query.
+    static func filter(_ names: [String], query: String) -> [String] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return names }
+        return names.filter { $0.localizedCaseInsensitiveContains(needle) }
+    }
+}
+
 /// Request and response shapes of the label management routes.
 enum LabelContract {
     struct RenameRequest: Encodable {
@@ -136,20 +153,25 @@ struct LabelManagementView: View {
     @State private var notice: String?
     @State private var busy = false
     @State private var loaded = false
+    @State private var query = ""
+    @State private var offline = false
+    @State private var savedColors: [String: String] = [:]
 
-    private var names: [String] {
-        Set(tags + Array((preferences?.colors ?? [:]).keys)).sorted {
-            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
-        }
-    }
-
-    private var userNames: [String] { names.filter { !MailStyle.systemTags.contains($0) } }
-    private var systemNames: [String] { names.filter { MailStyle.systemTags.contains($0) } }
+    private var colors: [String: String] { preferences?.colors ?? savedColors }
+    private var names: [String] { LabelCatalog.merge(tags, Array(colors.keys)) }
+    private var shownNames: [String] { LabelCatalog.filter(names, query: query) }
+    private var userNames: [String] { shownNames.filter { !MailStyle.systemTags.contains($0) } }
+    private var systemNames: [String] { shownNames.filter { MailStyle.systemTags.contains($0) } }
+    private var allUserCount: Int { names.filter { !MailStyle.systemTags.contains($0) }.count }
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func labelRow(_ name: String) -> some View {
-        Button { expanded = (expanded == name) ? nil : name } label: {
+        Button {
+            guard preferences != nil else { return }
+            expanded = (expanded == name) ? nil : name
+        } label: {
             HStack {
-                TagBadge(name: name, override: preferences?.colors[name])
+                TagBadge(name: name, override: colors[name])
                 Spacer()
                 if preferences?.hidden.contains(name) == true {
                     Image(systemName: "eye.slash").foregroundStyle(Color.nmMuted)
@@ -168,6 +190,10 @@ struct LabelManagementView: View {
         List {
             if let error { Text(error).foregroundStyle(Color.nmError) }
             if let notice { Text(notice).foregroundStyle(Color.nmMuted) }
+            if offline && preferences == nil {
+                Text("Offline \u{2014} showing saved labels. Editing needs a connection.")
+                    .foregroundStyle(Color.nmMuted)
+            }
             Section {
                 ForEach(userNames, id: \.self) { name in
                     labelRow(name)
@@ -188,7 +214,7 @@ struct LabelManagementView: View {
                     }
                 }
             } header: {
-                SectionHeader("Labels")
+                SectionHeader("Labels \u{00B7} \(allUserCount)")
             }
             if !systemNames.isEmpty {
                 Section {
@@ -207,11 +233,15 @@ struct LabelManagementView: View {
             Text("Shared by every account \u{00B7} changes apply to all messages")
                 .font(.footnote).foregroundStyle(Color.nmMuted)
             if loaded && names.isEmpty { Text("No labels yet.").foregroundStyle(.secondary) }
+            else if !trimmedQuery.isEmpty && shownNames.isEmpty {
+                Text("No label matches \u{201C}\(trimmedQuery)\u{201D}.").foregroundStyle(.secondary)
+            }
         }
         .nmScreenBackground()
         .listSectionSpacing(.compact)
         .environment(\.defaultMinListRowHeight, 36)
         .navigationTitle("Labels")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search labels")
         .disabled(busy)
         .refreshable { await load() }
         .task { await load() }
@@ -222,11 +252,25 @@ struct LabelManagementView: View {
         busy = true
         defer { busy = false }
         error = nil
-        do {
-            tags = try await server.get(["tags"])
-            try await loadPreferences()
+        if tags.isEmpty, let saved = await ConversationCache.shared.catalog(session: server.token) {
+            tags = saved.labels ?? []
+            savedColors = saved.tagColors
             loaded = true
-        } catch { present(error) }
+        }
+        do {
+            let fresh: [String] = try await server.get(["tags"])
+            tags = fresh
+            try await loadPreferences()
+            offline = false
+            loaded = true
+            if var saved = await ConversationCache.shared.catalog(session: server.token) {
+                saved.labels = LabelCatalog.merge(fresh)
+                try? await ConversationCache.shared.storeCatalog(saved, session: server.token)
+            }
+        } catch {
+            if OfflineMailbox.isUnreachable(error) { offline = true }
+            else { present(error) }
+        }
         await loadCounts()
     }
 

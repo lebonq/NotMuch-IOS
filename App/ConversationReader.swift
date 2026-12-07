@@ -12,6 +12,8 @@ struct ConversationReader: View {
     var canWrite = false
     var durable = false
     var canMove = false
+    /// Every known label, proposed next to the coloured ones in the label picker.
+    var knownLabels: [String] = []
     var onPrevious: (() -> Void)?
     var onNext: (() -> Void)?
     /// One-based position of this conversation in the list and the list size, when known.
@@ -125,7 +127,7 @@ struct ConversationReader: View {
                 LabelPicker(
                     messageTags: target.summary.tags,
                     conversationTags: conversation.messages.map { $0.summary.tags },
-                    knownLabels: Array(Set(mailboxLabels).union(tagColors.keys)),
+                    knownLabels: LabelCatalog.merge(knownLabels, mailboxLabels, Array(tagColors.keys)),
                     tagColors: tagColors,
                     onApply: { whole, add, remove in
                         let ids = whole ? conversation.messages.map(\.id) : [target.id]

@@ -41,6 +41,8 @@ struct MailboxView: View {
     @State private var mutationError: String?
     @State private var undoToken: String?
     @State private var labels: [String]?
+    /// Every label the server listed, saved with the catalog so lists work offline.
+    @State private var knownLabels: [String] = []
     @State private var showLabels = false
     @State private var composer: ComposeTarget?
     /// The server could not be reached: `rows` come from mail saved on this iPhone.
@@ -92,7 +94,7 @@ struct MailboxView: View {
                 .tag(MailTab.mail)
             SearchView(
                 server: server, tagColors: tagColors, onSessionExpired: onSessionExpired,
-                readerPreferences: readerPreferences
+                readerPreferences: readerPreferences, knownLabels: knownLabels
             )
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
                 .tag(MailTab.search)
@@ -371,6 +373,7 @@ struct MailboxView: View {
                 cached: offline ? savedConversations[message.threadId] : nil,
                 preferences: readerPreferences, canWrite: canWrite, durable: durable,
                 canMove: capabilities?.features.contains("physical_operations") == true,
+                knownLabels: knownLabels,
                 onPrevious: neighbour(of: message, step: -1) == nil ? nil : {
                     openedMessage = neighbour(of: message, step: -1)
                 },
@@ -515,12 +518,7 @@ struct MailboxView: View {
                     .disabled(selection.isEmpty || mutating)
                 }
                 Button("Labels", systemImage: "tag") {
-                    Task {
-                        do {
-                            labels = try await server.get(["tags"])
-                            showLabels = true
-                        } catch { presentMutation(error) }
-                    }
+                    openLabels(for: selectedIDs)
                 }
                 .disabled(selection.isEmpty || mutating)
             }
@@ -702,13 +700,8 @@ struct MailboxView: View {
                 Task { await apply(.archive, ids: [row.id]) }
             }
             Button("Labels", systemImage: "tag") {
-                Task {
-                    do {
-                        labels = try await server.get(["tags"])
-                        selection = [row.id]
-                        showLabels = true
-                    } catch { presentMutation(error) }
-                }
+                selection = [row.id]
+                openLabels(for: [row.id])
             }
             if capabilities?.features.contains("physical_operations") == true {
                 Button("Move to folder…", systemImage: "folder") {
@@ -734,6 +727,24 @@ struct MailboxView: View {
         if let fetched { outboxItems = fetched }
     }
 
+    /// Opens the label sheet at once with every label known on this iPhone; a refresh from the
+    /// server runs in the background and never blocks or fails when offline.
+    @MainActor private func openLabels(for ids: [String]) {
+        let wanted = Set(ids)
+        let used = rows.filter { wanted.contains($0.id) }.flatMap { $0.message.tags }
+        labels = LabelCatalog.merge(knownLabels, Array(tagColors.keys), used)
+        showLabels = true
+        Task {
+            guard let fresh: [String] = try? await server.get(["tags"]) else { return }
+            knownLabels = LabelCatalog.merge(fresh)
+            labels = LabelCatalog.merge(fresh, Array(tagColors.keys), used)
+            if var saved = await ConversationCache.shared.catalog(session: server.token) {
+                saved.labels = knownLabels
+                try? await ConversationCache.shared.storeCatalog(saved, session: server.token)
+            }
+        }
+    }
+
     @MainActor private func loadCatalog() async {
         catalogError = nil
         if mailboxes.isEmpty, accounts.isEmpty, let saved = await ConversationCache.shared.catalog(session: server.token) {
@@ -751,9 +762,11 @@ struct MailboxView: View {
             async let mailboxList: [Mailbox] = server.get(["mailboxes"])
             async let colors = server.tagColors()
             async let preferenceDocument: MailPreferences = server.get(["preferences"])
-            let (newAccounts, newMailboxes, newColors, newPreferences) = try await (
-                accountList, mailboxList, colors, preferenceDocument
+            async let labelList: [String] = server.get(["tags"])
+            let (newAccounts, newMailboxes, newColors, newPreferences, newLabels) = try await (
+                accountList, mailboxList, colors, preferenceDocument, labelList
             )
+            knownLabels = LabelCatalog.merge(newLabels)
             accounts = newAccounts
             mailboxes = newMailboxes
             tagColors = newColors
@@ -767,7 +780,8 @@ struct MailboxView: View {
             }
             let catalog = OfflineCatalog(
                 accounts: newAccounts.map(\.name), mailboxes: newMailboxes, folders: folders,
-                tagColors: newColors, reader: newPreferences.reader, capabilities: available
+                tagColors: newColors, reader: newPreferences.reader, capabilities: available,
+                labels: knownLabels
             )
             try? await ConversationCache.shared.storeCatalog(catalog, session: server.token)
         } catch {
@@ -796,6 +810,7 @@ struct MailboxView: View {
         mailboxes = catalog.mailboxes
         folders = catalog.folders
         tagColors = catalog.tagColors
+        knownLabels = LabelCatalog.merge(catalog.labels ?? Array(catalog.tagColors.keys))
         readerPreferences = catalog.reader
     }
 

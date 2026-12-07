@@ -123,4 +123,33 @@ final class LabelManagementTests: XCTestCase {
         XCTAssertEqual(LabelContract.quoted("to do"), "\"to do\"")
         XCTAssertEqual(LabelContract.quoted("a\"b"), "\"a\"\"b\"")
     }
+
+    func testMergeDedupesDropsEmptyAndSortsCaseInsensitively() {
+        let merged = LabelCatalog.merge(["work", "Banana", ""], ["apple", "work"], ["cherry", ""])
+        XCTAssertEqual(merged, ["apple", "Banana", "cherry", "work"])
+        XCTAssertEqual(LabelCatalog.merge(), [])
+    }
+
+    func testFilterMatchesTrimmedQueryIgnoringCase() {
+        let names = ["Work", "home", "network"]
+        XCTAssertEqual(LabelCatalog.filter(names, query: "  WORK "), ["Work", "network"])
+        XCTAssertEqual(LabelCatalog.filter(names, query: "   "), names)
+        XCTAssertEqual(LabelCatalog.filter(names, query: "zzz"), [])
+    }
+
+    func testCatalogWithoutLabelsKeyDecodesWithNilLabels() throws {
+        let catalog = OfflineCatalog(
+            accounts: ["a"], mailboxes: [], folders: [], tagColors: ["work": "#ff0000"],
+            reader: ReaderPreferences(), capabilities: nil, labels: ["work", "home"]
+        )
+        let encoded = try JSONEncoder().encode(catalog)
+        XCTAssertEqual(try JSONDecoder().decode(OfflineCatalog.self, from: encoded).labels, ["work", "home"])
+        var document = try object(encoded)
+        document.removeValue(forKey: "labels")
+        let old = try JSONDecoder().decode(
+            OfflineCatalog.self, from: JSONSerialization.data(withJSONObject: document)
+        )
+        XCTAssertNil(old.labels)
+        XCTAssertEqual(old.tagColors, ["work": "#ff0000"])
+    }
 }
