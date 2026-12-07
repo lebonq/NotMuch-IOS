@@ -321,30 +321,34 @@ struct ComposeView: View {
     }
 
     private func bottomBar(_ draft: Draft) -> some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(Color.nmDivider).frame(height: 1)
-            HStack(spacing: 18) {
-                Button { importFile = true } label: { Image(systemName: "paperclip") }
-                    .accessibilityLabel("Attach file")
-                Menu {
-                    Picker("Format", selection: field(\.bodyFormat, fallback: "plain")) {
-                        Text("Plain text").tag("plain")
-                        Text("Markdown").tag("markdown")
-                    }
-                } label: {
-                    Image(systemName: "textformat")
+        HStack(spacing: 4) {
+            Button { importFile = true } label: { GlassBarIcon("paperclip").frame(width: 44) }
+                .accessibilityLabel("Attach file")
+            Menu {
+                Picker("Format", selection: field(\.bodyFormat, fallback: "plain")) {
+                    Text("Plain text").tag("plain")
+                    Text("Markdown").tag("markdown")
                 }
-                .accessibilityLabel("Format")
-                if let content { insertMenu(content, account: draft.fields.account).labelStyle(.iconOnly) }
-                Spacer()
+            } label: {
+                GlassBarIcon("textformat").frame(width: 44)
             }
-            .font(.system(size: 18))
-            .foregroundStyle(Color.nmSecondary)
-            .padding(.horizontal, 14)
-            .frame(height: 44)
-            .disabled(busy || conflict != nil || !draft.editable)
+            .accessibilityLabel("Format")
+            if let content {
+                insertMenu(content, account: draft.fields.account)
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 19))
+                    .foregroundStyle(Color.nmText)
+                    .frame(width: 44, height: 44)
+            }
         }
-        .background(Color.nmPanel)
+        .padding(.horizontal, 6)
+        .frame(height: 52)
+        .glassSurface(in: Capsule())
+        .glassGroup()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+        .disabled(busy || conflict != nil || !draft.editable)
     }
 
     private func conflictSection(_ conflict: DraftConflict) -> some View {

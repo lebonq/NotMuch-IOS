@@ -212,16 +212,9 @@ struct MailboxView: View {
     }
 
     private var composeButton: some View {
-        Button {
+        GlassActionButton(title: "Compose", systemImage: "square.and.pencil") {
             composer = ComposeTarget(mode: "new", account: scope.account)
-        } label: {
-            Image(systemName: "pencil")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 52, height: 52)
-                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
         }
-        .accessibilityLabel("Compose")
         .padding(.trailing, 20)
         .padding(.bottom, 72)
     }
