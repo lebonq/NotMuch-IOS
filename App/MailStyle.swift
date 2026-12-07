@@ -55,7 +55,9 @@ struct InitialsAvatar: View {
             .background(Color.accentColor.opacity(dimmed ? 0.08 : 0.16), in: Circle())
             .accessibilityHidden(true)
     }
+}
 
+extension MailStyle {
     /// "To: Alex, Sam · Cc: Robin": display names only, so the folded line stays short.
     static func recipientSummary(to: [String], cc: [String]) -> String {
         var parts: [String] = []
