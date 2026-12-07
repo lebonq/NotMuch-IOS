@@ -84,20 +84,26 @@ struct SearchView: View {
     @State private var askingName = false
     @State private var folderName = ""
     @State private var notice: String?
+    /// Results from mail saved on this iPhone, when the server cannot be reached.
+    @State private var offlineRows: [MailboxRow]?
+    @ObservedObject private var journal = OfflineJournal.shared
+    @State private var savedConversations: [String: MailConversation] = [:]
+    @State private var savedAnything = false
 
     private static let operators = [
         "from:", "to:", "tag:", "date:", "subject:", "has:attachment", "is:unread",
     ]
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var showingResults: Bool { results != nil }
+    private var showingResults: Bool { results != nil || offlineRows != nil }
+    private var offline: Bool { offlineRows != nil }
     private var recentKey: String { "recentSearches." + server.origin.absoluteString }
     private var canWrite: Bool { capabilities?.permissions.contains("mail_write") == true }
     private var durable: Bool { capabilities?.features.contains("durable_operations") == true }
 
     private var groups: [(title: String, items: [MailboxRow])] {
         MailSections.group(
-            results?.rows ?? [], date: { MailStyle.parse($0.message.date) },
+            offlineRows ?? results?.rows ?? [], date: { MailStyle.parse($0.message.date) },
             now: Date(), calendar: Calendar.current
         )
     }
@@ -151,7 +157,9 @@ struct SearchView: View {
                 ConversationReader(
                     server: server, selected: message, tagColors: tagColors,
                     onSessionExpired: onSessionExpired, onCompose: nil,
-                    preferences: readerPreferences, canWrite: canWrite, durable: durable
+                    cached: offline ? savedConversations[message.threadId] : nil,
+                    preferences: readerPreferences,
+                    canWrite: canWrite && (!offline || journal.available), durable: durable
                 )
                 .id(message.id)
             }
@@ -165,6 +173,15 @@ struct SearchView: View {
             .task {
                 recent = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
                 await loadContext()
+            }
+            .onChange(of: journal.entries) { _, _ in
+                // A label changed offline can move a saved message in or out of the results.
+                if offline, !loading {
+                    var scope = SearchScope()
+                    scope.query = searchedQuery
+                    let mine = generation
+                    Task { await searchSaved(scope, generation: mine) }
+                }
             }
         }
     }
@@ -183,6 +200,7 @@ struct SearchView: View {
                 Button {
                     query = ""
                     results = nil
+                    offlineRows = nil
                     error = nil
                     elapsed = nil
                     generation += 1
@@ -197,6 +215,51 @@ struct SearchView: View {
     }
 
     @ViewBuilder private var resultsSection: some View {
+        if let offlineRows {
+            if offlineRows.isEmpty {
+                if loading {
+                    ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.nmBackground)
+                } else {
+                    OfflineStateView(
+                        title: savedAnything ? "No saved mail matches" : "You’re offline",
+                        message: savedAnything
+                            ? "Without a connection, search looks only in mail saved on this iPhone. Try again once the server is reachable."
+                            : OfflineText.emptyMessage(savedAnything: false, place: "this search"),
+                        onRetry: { Task { await run(searchedQuery) } }
+                    )
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.nmBackground)
+                }
+            } else {
+                OfflineBanner(
+                    text: "\(offlineRows.count) saved result\(offlineRows.count == 1 ? "" : "s") \u{00B7} offline",
+                    onRetry: { Task { await run(searchedQuery) } }
+                )
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 6, trailing: 14))
+                .listRowBackground(Color.nmBackground)
+                resultGroups
+            }
+        } else {
+            onlineResults
+        }
+    }
+
+    @ViewBuilder private var resultGroups: some View {
+        ForEach(groups, id: \.title) { group in
+            SectionHeader(group.title)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.nmBackground)
+            ForEach(group.items) { row in
+                resultRow(row)
+                    .listRowBackground(Color.nmBackground)
+                    .onAppear { prefetch(after: row) }
+            }
+        }
+    }
+
+    @ViewBuilder private var onlineResults: some View {
         HStack {
             Text(metaText)
                 .font(.system(size: 12).monospacedDigit())
@@ -219,17 +282,7 @@ struct SearchView: View {
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
         .listRowBackground(Color.nmBackground)
-        ForEach(groups, id: \.title) { group in
-            SectionHeader(group.title)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.nmBackground)
-            ForEach(group.items) { row in
-                resultRow(row)
-                    .listRowBackground(Color.nmBackground)
-                    .onAppear { prefetch(after: row) }
-            }
-        }
+        resultGroups
         if loading {
             ProgressView()
         } else if results?.hasMore == true && error == nil {
@@ -332,6 +385,10 @@ struct SearchView: View {
             }
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
+            else if capabilities == nil {
+                // Offline: what the server allowed last time, so saved mail can still be labelled.
+                capabilities = await ConversationCache.shared.catalog(session: server.token)?.capabilities
+            }
         }
     }
 
@@ -356,6 +413,8 @@ struct SearchView: View {
                 let snapshot = try await server.search(scope, page: 0, size: size)
                 guard generation == mine else { return }
                 if paged.append(snapshot) {
+                    offlineRows = nil
+                    savedConversations = [:]
                     results = paged
                     elapsed = Date().timeIntervalSince(started)
                     recent = RecentQueries.push(requested, into: recent)
@@ -366,8 +425,27 @@ struct SearchView: View {
             throw MailError("Mail kept changing while loading. Try again.")
         } catch {
             guard generation == mine else { return }
-            present(error)
+            if OfflineMailbox.isUnreachable(error) {
+                await searchSaved(scope, generation: mine)
+            } else {
+                offlineRows = nil
+                present(error)
+            }
         }
+    }
+
+    /// Without the server, searches the conversations saved on this iPhone.
+    @MainActor private func searchSaved(_ scope: SearchScope, generation mine: Int) async {
+        let session = server.token
+        let saved = ((try? await ConversationCache.shared.saved(session: session))?.conversations ?? []).map { journal.overlay($0) }
+        let remembered = await ConversationCache.shared.remembered(key: OfflineMailbox.key(scope), session: session)
+        let membership = await ConversationCache.shared.membership(session: session)
+        guard generation == mine else { return }
+        savedConversations = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        savedAnything = !saved.isEmpty
+        offlineRows = OfflineMailbox.rows(saved, scope: scope, remembered: remembered, membership: membership)
+        recent = RecentQueries.push(scope.query, into: recent)
+        UserDefaults.standard.set(recent, forKey: recentKey)
     }
 
     /// Starts loading the next page while the last rows are still ahead, so scrolling never

@@ -77,6 +77,9 @@ extension MailServer {
             return try Self.decode(MutationResult.self, from: data)
         } catch let failure as MailError where failure.expired || (failure.status.map { $0 < 500 } ?? false) {
             throw failure
+        } catch where OfflineJournal.isUnsent(error) {
+            // Never reached the server: the caller may keep the change for later.
+            throw error
         } catch {
             if durable {
                 let operation: OperationStatus? = try? await get(["operations", id])

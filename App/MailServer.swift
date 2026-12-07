@@ -270,12 +270,12 @@ struct ThreadStats: Decodable, Identifiable {
     var id: String { threadId }
 }
 
-struct AccountSummary: Decodable, Identifiable {
+struct AccountSummary: Codable, Identifiable {
     let name: String
     var id: String { name }
 }
 
-struct Mailbox: Decodable, Identifiable {
+struct Mailbox: Codable, Identifiable {
     let name: String
     let query: String
     var id: String { name }
@@ -285,8 +285,8 @@ struct SmartFolders: Decodable {
     let folders: [Mailbox]
 }
 
-struct MailCapabilities: Decodable {
-    struct Limits: Decodable {
+struct MailCapabilities: Codable {
+    struct Limits: Codable {
         let searchPageSize: Int
         let queryBytes: Int
     }
@@ -339,6 +339,20 @@ struct OpenedMail: Decodable, Identifiable {
         hiddenLines = try fields.decode(Int.self, forKey: .hiddenLines)
         details = try fields.decode(MailDetails.self, forKey: .details)
         hasHtml = try fields.decodeIfPresent(Bool.self, forKey: .hasHtml) ?? false
+    }
+
+    private init(summary: MailSummary, from other: OpenedMail) {
+        self.summary = summary
+        body = other.body
+        foldedBody = other.foldedBody
+        hiddenLines = other.hiddenLines
+        details = other.details
+        hasHtml = other.hasHtml
+    }
+
+    /// The same message with other labels (changes waiting to reach the server).
+    func with(summary: MailSummary) -> OpenedMail {
+        OpenedMail(summary: summary, from: self)
     }
 }
 
@@ -433,7 +447,10 @@ enum SessionStore {
 
     static func save(_ server: MailServer) throws {
         let data = try JSONEncoder().encode(server)
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let status = SecItemUpdate(
+            query as CFDictionary,
+            [kSecValueData as String: data, kSecAttrAccessible as String: accessibility] as CFDictionary
+        )
         if status == errSecItemNotFound {
             var item = query
             item[kSecValueData as String] = data
@@ -444,8 +461,9 @@ enum SessionStore {
         }
     }
 
-    /// Mail notifications are checked by Background App Refresh, which can run
-    /// while the iPhone is locked. The session stays on this device only.
+    /// Background App Refresh (mail notifications, offline changes and sync) can run
+    /// while the iPhone is locked, once it was unlocked after starting. The session
+    /// stays on this device only.
     private static let accessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 
     /// Moves a session saved by an earlier version to the background-readable class.
