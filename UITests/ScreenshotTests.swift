@@ -121,7 +121,11 @@ final class ScreenshotTests: XCTestCase {
             for _ in 0..<6 where !toggle.exists || !toggle.isHittable { app.swipeUp() }
             XCTAssertTrue(toggle.waitForExistence(timeout: 20), "Attachments row missing")
             toggle.tap()
-            XCTAssertTrue(element("report.pdf", in: app).waitForExistence(timeout: 5), "Attachment list did not expand")
+            XCTAssertTrue(app.buttons["Hide attachments"].waitForExistence(timeout: 5), "Attachment header did not toggle")
+            // The rows are created lazily below the header: scroll them into view.
+            let file = element("report.pdf", in: app)
+            for _ in 0..<4 where !file.exists || !file.isHittable { app.swipeUp() }
+            XCTAssertTrue(file.waitForExistence(timeout: 5), "Attachment list did not expand")
         case .labels:
             app.buttons["Mail options"].tap()
             app.buttons["Select messages"].tap()
@@ -173,20 +177,20 @@ final class ScreenshotTests: XCTestCase {
         case .details:
             try openMessageAction("Message details…", in: app)
             // The sheet opens on the summary; headers and unsubscribe sit lower (captureRelated).
-            XCTAssertTrue(element("This message", in: app).waitForExistence(timeout: 10), "Details summary missing")
+            XCTAssertTrue(element("THIS MESSAGE", in: app).waitForExistence(timeout: 10), "Details summary missing")
             XCTAssertTrue(element("Message-ID", in: app).waitForExistence(timeout: 10), "Message-ID row missing")
         case .move:
             try openMessageAction("Move to folder…", in: app)
-            let copy = app.switches.firstMatch
+            // Each physical copy is a check row that shows its size, e.g. "Personal, Inbox, 474 KB".
+            let copy = button(containing: "KB", in: app)
             XCTAssertTrue(copy.waitForExistence(timeout: 10), "Copies did not load")
-            // A centre tap on the row does not flip a SwiftUI toggle; tap the knob.
-            copy.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            let folder = row("Personal / Projects", in: app)
+            copy.tap()
+            let folder = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Personal", "Projects")).firstMatch
             XCTAssertTrue(folder.waitForExistence(timeout: 10), "Folders did not load")
             folder.tap()
-            let preview = app.buttons["Preview"]
-            let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: preview)
-            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, "Preview should be enabled")
+            let review = app.buttons["Review"]
+            let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: review)
+            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, "Review should be enabled")
         case .labelManager, .labelFilter:
             try openSettingsLink("Labels", in: app)
             XCTAssertTrue(app.navigationBars["Labels"].waitForExistence(timeout: 10))
@@ -204,7 +208,7 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(element("alex@work.example.test", in: app).waitForExistence(timeout: 10))
         case .movesReview:
             try openSettingsLink("Moves to review", in: app)
-            XCTAssertTrue(element("No moves to review.", in: app).waitForExistence(timeout: 10))
+            XCTAssertTrue(element("No moves to review", in: app).waitForExistence(timeout: 10))
         }
     }
 
@@ -238,14 +242,15 @@ final class ScreenshotTests: XCTestCase {
             guard type("fam", into: cc, in: app) else { return }
             capture("\(theme)-composeRecipientSuggestions", when: button(containing: "Family", in: app))
         case .labelPicker:
-            let query = app.textFields["Find or create a label"]
+            let query = app.textFields["Search or create a label"]
             guard type("follow-up", into: query, in: app) else { return }
-            capture("\(theme)-labelPickerCreate", when: app.buttons["Create “follow-up”"].firstMatch)
+            capture("\(theme)-labelPickerCreate", when: button(containing: "Create new label", in: app))
         case .move:
-            guard tap(app.buttons["Preview"]) else { return }
+            guard tap(app.buttons["Review"]) else { return }
             let confirm = app.buttons["Move 1 copy"]
             guard tap(confirm, scrolling: app) else { return }
-            capture("\(theme)-moveConfirm", when: app.alerts.buttons["Move"].firstMatch)
+            // The confirmation is a bottom sheet titled "Move 1 copy?" with its own primary button.
+            capture("\(theme)-moveConfirm", when: app.staticTexts["Move 1 copy?"])
         case .reader:
             guard tap(app.buttons["Show all recipients"].firstMatch) else { return }
             capture("\(theme)-readerRecipients", when: app.buttons["Hide recipients"].firstMatch)
@@ -261,9 +266,16 @@ final class ScreenshotTests: XCTestCase {
             capture("\(theme)-offlineChanges", when: element("Everything is in sync", in: app))
         case .labelManager:
             guard tap(button(containing: "project", in: app)) else { return }
+            // Rows open the pushed "Edit label" screen; Rename… and Merge into… live under Manage.
+            capture("\(theme)-labelEdit", when: app.navigationBars["Edit label"])
             capture("\(theme)-labelAppearance", when: app.switches["Hide from lists"])
-            guard tap(app.buttons["Rename…"].firstMatch, scrolling: app) else { return }
-            capture("\(theme)-labelRename", when: app.textFields["New label name"])
+            guard tap(button(containing: "Rename", in: app), scrolling: app) else { return }
+            let name = app.textFields["New label name"]
+            capture("\(theme)-labelRenameForm", when: name)
+            // The return key puts the keyboard away so Review is reachable.
+            guard type("projects-2026\n", into: name, in: app) else { return }
+            guard tap(app.buttons["Review"].firstMatch, scrolling: app) else { return }
+            capture("\(theme)-labelRename", when: element("will change", in: app))
         case .smartFolders:
             guard tap(button(containing: "Projects", in: app)) else { return }
             capture("\(theme)-smartFolderEditor", when: app.navigationBars["Edit smart folder"])

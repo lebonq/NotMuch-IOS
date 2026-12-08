@@ -815,6 +815,16 @@
     ]
    }
   },
+  "POST /tags/rename/preview": {
+   "json": {
+    "token": "fixture-rename-preview",
+    "expires_in_seconds": 300,
+    "affected": 2,
+    "destination_count": 0,
+    "overlap": 0,
+    "color_collision": false
+   }
+  },
   "POST /file-operations/preview": {
    "json": {
     "token": "fixture-move-preview",

@@ -320,7 +320,7 @@ struct MailboxView: View {
     }
 
     private var composeButton: some View {
-        GlassActionButton(title: "Compose", systemImage: "square.and.pencil") {
+        GlassActionButton(title: "Compose", systemImage: "square.and.pencil", size: 56) {
             composer = ComposeTarget(mode: "new", account: scope.account)
         }
         .padding(.trailing, 20)

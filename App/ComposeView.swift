@@ -599,10 +599,16 @@ struct ComposeView: View {
                 .accessibilityLabel(showCcBcc ? "Hide Cc and Bcc" : "Cc/Bcc")
             }
         }
-        .overlay(alignment: .bottomLeading) {
+        // A zero-height strip on the row's bottom edge anchors the card directly under the row;
+        // the card overflows downward over Subject and never reaches the navigation bar.
+        .overlay(alignment: .bottom) {
             if !sections.isEmpty {
-                suggestionCard(sections, input: input, binding: binding)
-                    .alignmentGuide(.bottom) { $0[.top] }
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: 0)
+                    .overlay(alignment: .top) {
+                        suggestionCard(sections, input: input, binding: binding)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
             }
         }
         .zIndex(activeRecipient == recipient ? 1 : 0)
@@ -632,7 +638,6 @@ struct ComposeView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.nmLine, lineWidth: 1))
         .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
         .padding(.horizontal, 8).padding(.top, 2)
-        .accessibilityIdentifier("compose-suggestions")
     }
 
     private func suggestionRow(_ match: RecipientInput.Match) -> some View {

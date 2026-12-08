@@ -63,6 +63,8 @@ struct GlassBarIcon: View {
 struct GlassActionButton: View {
     let title: String
     let systemImage: String
+    /// Diameter of the round button.
+    var size: CGFloat = 40
     let action: () -> Void
 
     var body: some View {
@@ -70,7 +72,7 @@ struct GlassActionButton: View {
             Button(action: action) {
                 Image(systemName: systemImage)
                     .font(.title3.weight(.semibold))
-                    .frame(width: 40, height: 40)
+                    .frame(width: size, height: size)
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.circle)
@@ -81,7 +83,7 @@ struct GlassActionButton: View {
                 Image(systemName: systemImage)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 56, height: 56)
+                    .frame(width: size, height: size)
                     .background(Color.accentColor, in: Circle())
                     .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
             }

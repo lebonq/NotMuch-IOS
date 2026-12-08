@@ -602,12 +602,28 @@ private struct ToolbarDone: View {
     let enabled: Bool
     let hint: String
     let action: () -> Void
+    /// Called when tapped while inert, so the editor can say what is missing.
+    var onBlocked: () -> Void = {}
 
     var body: some View {
-        Button("Done") { if enabled { action() } }
+        Button("Done") { if enabled { action() } else { onBlocked() } }
             .fontWeight(.semibold)
             .foregroundStyle(enabled ? Color.accentColor : Color.nmSecondary)
             .accessibilityHint(enabled ? "" : hint)
+    }
+}
+
+/// Inline reason shown under an editor after Done was tapped while inert.
+private struct BlockedMessage: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Color.nmError)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Color.nmBackground)
+            .accessibilityIdentifier("editor-invalid-message")
     }
 }
 
@@ -675,6 +691,7 @@ private struct EntryEditor: View {
     @State private var additional: String
     @State private var newEmail = ""
     @State private var problem: String?
+    @State private var triedInvalid = false
 
     init(target: EntryTarget, onSave: @escaping (ContactBook.Entry) -> Void) {
         self.target = target
@@ -736,12 +753,16 @@ private struct EntryEditor: View {
                 } header: { Text("Additional emails") }
             }
             .nmScreenBackground()
+            .safeAreaInset(edge: .bottom) {
+                if triedInvalid && !isValid { BlockedMessage(text: "Enter a valid email address") }
+            }
             .navigationTitle(target.index == nil ? "New contact" : "Edit contact")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    ToolbarDone(enabled: isValid, hint: "Enter a valid email address first", action: finish)
+                    ToolbarDone(enabled: isValid, hint: "Enter a valid email address first", action: finish,
+                                onBlocked: { triedInvalid = true })
                 }
             }
         }
@@ -788,6 +809,7 @@ private struct GroupEditor: View {
     @State private var members: [String]
     @State private var newMember = ""
     @State private var problem: String?
+    @State private var triedInvalid = false
 
     init(target: GroupTarget, existing: Set<String>, contacts: [ContactBook.Entry], onSave: @escaping (String, [String]) -> Void) {
         self.target = target
@@ -869,12 +891,18 @@ private struct GroupEditor: View {
                 }
             }
             .nmScreenBackground()
+            .safeAreaInset(edge: .bottom) {
+                if triedInvalid && (trimmed.isEmpty || duplicate) {
+                    BlockedMessage(text: trimmed.isEmpty ? "Enter a group name" : "Another group already has this name")
+                }
+            }
             .navigationTitle(target.name == nil ? "New group" : "Edit group")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    ToolbarDone(enabled: !trimmed.isEmpty && !duplicate, hint: "Enter a unique group name first", action: finish)
+                    ToolbarDone(enabled: !trimmed.isEmpty && !duplicate, hint: "Enter a unique group name first", action: finish,
+                                onBlocked: { triedInvalid = true })
                 }
             }
         }

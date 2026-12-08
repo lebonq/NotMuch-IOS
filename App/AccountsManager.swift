@@ -461,6 +461,7 @@ private struct AccountCreateView: View {
     @State private var draft = AccountDraft()
     @State private var error: String?
     @State private var busy = false
+    @State private var triedInvalid = false
 
     /// Create stays inert (but readable) until the name and address are valid.
     private var canCreate: Bool {
@@ -474,12 +475,24 @@ private struct AccountCreateView: View {
             AccountFormSections(draft: $draft, catalog: catalog, isNew: true, editable: true)
         }
         .nmScreenBackground()
+        .safeAreaInset(edge: .bottom) {
+            if triedInvalid && !canCreate {
+                Text("Enter a name and a valid address")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.nmError)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Color.nmBackground)
+                    .accessibilityIdentifier("account-invalid-message")
+            }
+        }
         .navigationTitle("New account")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Create") { if canCreate { Task { await create() } } }
+                Button("Create") {
+                    if canCreate { Task { await create() } } else { triedInvalid = true }
+                }
                     .fontWeight(.semibold)
                     .foregroundStyle(canCreate ? Color.accentColor : Color.nmSecondary)
                     .accessibilityHint(canCreate ? "" : "Enter a valid name and address first")
