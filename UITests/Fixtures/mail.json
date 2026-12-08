@@ -18,7 +18,9 @@
      "smart_folders",
      "logical_replay",
      "physical_operations",
-     "contact_book"
+     "contact_book",
+     "correspondents",
+     "notification_arrivals"
     ],
     "actions": [
      "archive",
@@ -112,6 +114,16 @@
      "mark_read": "never",
      "remote_images": "blocked"
     },
+    "notifications": {
+     "enabled": true,
+     "scope": "inbox",
+     "folders": [],
+     "muted_accounts": [],
+     "quiet_hours": true,
+     "quiet_start": "22:00",
+     "quiet_end": "07:00"
+    },
+    "hide_notification_content": false,
     "tag_colors": {
      "project": "#a0379e",
      "family": "#7f6a1c",
@@ -121,7 +133,9 @@
      "signatures": {
       "Personal": "Alex"
      },
-     "templates": {},
+     "templates": {
+      "Meeting follow-up": "Thanks for the meeting today. Here is a short summary:\n\n- \n\nAlex"
+     },
      "identity_templates": {}
     }
    },
@@ -262,7 +276,10 @@
        "to": [
         "alex@example.test"
        ],
-       "cc": [],
+       "cc": [
+        "Camille Laurent <camille@example.test>",
+        "Project Team <team@work.example.test>"
+       ],
        "attachments": [
         {
          "index": 1,
@@ -396,7 +413,7 @@
     "cc": "",
     "bcc": "",
     "subject": "Re: Project update",
-    "body": "Hi Camille,\n\nThe second option looks good to me.\n\nAlex",
+    "body": "Hi Camille,\n\nThe second option looks good to me.\n\nAlex\n\nOn Wed 18 Nov, Camille Laurent wrote:\n> Thanks! I prefer the second option.",
     "body_format": "plain",
     "attachments": [],
     "status": "draft",
@@ -417,7 +434,7 @@
      "cc": "",
      "bcc": "",
      "subject": "Re: Project update",
-     "body": "Hi Camille,\n\nThe second option looks good to me.\n\nAlex",
+     "body": "Hi Camille,\n\nThe second option looks good to me.\n\nAlex\n\nOn Wed 18 Nov, Camille Laurent wrote:\n> Thanks! I prefer the second option.",
      "body_format": "plain",
      "attachments": [],
      "status": "draft",
@@ -454,6 +471,36 @@
     "ETag": "\"contacts-v1\""
    }
   },
+  "POST /correspondents": {
+   "json": {
+    "correspondents": [
+     {
+      "name": "Studio North",
+      "address": "studio@example.test",
+      "count": 12,
+      "last": 1794990000
+     },
+     {
+      "name": "Camille Laurent",
+      "address": "camille@example.test",
+      "count": 8,
+      "last": 1794990000
+     },
+     {
+      "name": "Build Service",
+      "address": "builds@example.test",
+      "count": 6,
+      "last": 1794903600
+     },
+     {
+      "name": "Project Team",
+      "address": "team@work.example.test",
+      "count": 4,
+      "last": 1794817200
+     }
+    ]
+   }
+  },
   "GET /sync/status": {
    "json": {
     "enabled": true,
@@ -470,6 +517,19 @@
      }
     ],
     "configuration_version": "config-1"
+   }
+  },
+  "GET /notifications/arrivals": {
+   "json": {
+    "cursor": "fixture:0",
+    "gap": false,
+    "omitted": 0,
+    "arrivals": [],
+    "available": true,
+    "error": null,
+    "enabled": true,
+    "quiet": false,
+    "hide_content": false
    }
   },
   "GET /push/status": {
@@ -755,6 +815,13 @@
     ]
    }
   },
+  "POST /file-operations/preview": {
+   "json": {
+    "token": "fixture-move-preview",
+    "expires_in_seconds": 300,
+    "irreversible": false
+   }
+  },
   "GET /mail-folders": {
    "json": {
     "folders": [
@@ -776,6 +843,18 @@
      }
     ],
     "next_offset": null
+   }
+  },
+  "POST /drafts/*/preflight": {
+   "json": {
+    "identity": {
+     "account": "Personal",
+     "email": "alex@example.test",
+     "display_name": "Alex"
+    },
+    "config_version": "config-v1",
+    "version": 1,
+    "questions": []
    }
   }
  }

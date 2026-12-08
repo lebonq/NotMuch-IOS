@@ -82,13 +82,30 @@ produce the same IPA in `dist/`.
 
 ## Comparing screens with the PWA
 
-Every push to a `feat/` branch runs **Test iPhone app**, unit tests only.
-Screenshots are not systematic: start the workflow by hand
-(`gh workflow run test-ios.yml --ref <branch>`) and, once the unit tests
-pass, its screenshots job publishes the `iphone-screenshots` artifact: each main
-screen in light and dark appearance, rendered by a Debug build from `UITests/Fixtures/mail.json`. This
-disposable fixture data replaces the server, so no session or real mail is
-involved. To capture the PWA with the same data and pair the two sets
+Pushes to `feat/` branches and pull requests run the iPhone unit tests. To also
+capture screens, manually run **Test iPhone app**. The workflow reuses the unit
+test build for screenshots and publishes the `iphone-screenshots` artifact after
+capture. It renders each screen in light and dark from the disposable data in
+`UITests/Fixtures/mail.json`.
+
+```sh
+gh workflow run test-ios.yml --ref <branch>                      # all screens
+gh workflow run test-ios.yml --ref <branch> -f screens=features   # recently added views
+gh workflow run test-ios.yml --ref <branch> -f screens=keyboard   # typed-input states
+gh workflow run test-ios.yml --ref <branch> -f screens=search     # Search only
+```
+
+The features set covers saved searches, Search results, suggestions (`tag:`, `from:`,
+`to:`, a typed prefix, a label after another term), Save as folder, empty, error and
+offline searches, expanded reader recipients, plain-text reading, a reply, the send and
+discard confirmations, the Insert menu, move confirmation, notification settings,
+offline changes, and editors for accounts, contacts, groups, labels and smart folders.
+The keyboard set types into Search, Compose recipients, and label filters or creation
+fields. It waits for the relevant suggestions or action with the software keyboard open.
+Empty, error and offline searches change the fixture in the test (`"status"` and
+`"unreachable": true` are fixture-only route keys).
+
+To capture the PWA with the same data and pair the two sets
 side by side, run:
 
 ```sh

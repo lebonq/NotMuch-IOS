@@ -40,6 +40,21 @@ struct RecipientInput {
         query = input[start...].trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Stored recipients string after the field reports `typed`. The field normally holds only `query`, but a
+    /// focused UITextField can keep the text it had before a comma moved it into `prefix`; if the typed text
+    /// still starts with that prefix, it is stripped so the same address is never appended twice.
+    static func applying(typed: String, to stored: String) -> String {
+        let input = RecipientInput(stored)
+        var text = typed
+        let committed = input.prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !committed.isEmpty, text.hasPrefix(committed) {
+            text.removeFirst(committed.count)
+        }
+        if input.prefix.isEmpty { return text }
+        let glue = input.prefix.hasSuffix(" ") ? "" : " "
+        return input.prefix + glue + text.drop(while: { $0 == " " })
+    }
+
     func inserting(_ address: String) -> String {
         prefix + (prefix.isEmpty ? "" : " ") + address
     }

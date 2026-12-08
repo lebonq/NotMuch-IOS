@@ -6,8 +6,12 @@ import XCTest
 final class ScreenshotTests: XCTestCase {
     private enum Screen: String, CaseIterable {
         case inbox, mailboxes, reader, labels, compose, outbox, settings
-        case details, move, labelManager, smartFolders, contacts, accounts, movesReview
-        case search, drawer, draftsOutbox, labelPicker, offline, connect, newsletter, attachments
+        case details, move, labelManager, labelFilter, smartFolders, contacts, accounts, movesReview
+        case search, labelPicker, offline, connect, newsletter, attachments
+        case searchFromPrefix, searchEmpty, searchError, searchOffline, composeReply, composeDialogs
+
+        /// Search states whose fixture leaves the inbox empty or failing.
+        var startsWithoutInbox: Bool { [.searchEmpty, .searchError, .searchOffline].contains(self) }
     }
 
     override func setUp() {
@@ -26,21 +30,26 @@ final class ScreenshotTests: XCTestCase {
     func testDetails() throws { try captureBothThemes(.details) }
     func testMove() throws { try captureBothThemes(.move) }
     func testLabelManager() throws { try captureBothThemes(.labelManager) }
+    func testLabelFilter() throws { try captureBothThemes(.labelFilter) }
     func testSmartFolders() throws { try captureBothThemes(.smartFolders) }
     func testContacts() throws { try captureBothThemes(.contacts) }
     func testAccounts() throws { try captureBothThemes(.accounts) }
     func testMovesReview() throws { try captureBothThemes(.movesReview) }
     func testSearch() throws { try captureBothThemes(.search) }
-    func testDrawer() throws { try captureBothThemes(.drawer) }
-    func testDraftsOutbox() throws { try captureBothThemes(.draftsOutbox) }
     func testLabelPicker() throws { try captureBothThemes(.labelPicker) }
     func testOffline() throws { try captureBothThemes(.offline) }
     func testConnect() throws { try captureBothThemes(.connect) }
     func testNewsletter() throws { try captureBothThemes(.newsletter) }
     func testAttachments() throws { try captureBothThemes(.attachments) }
+    func testSearchFromPrefix() throws { try captureBothThemes(.searchFromPrefix) }
+    func testSearchEmpty() throws { try captureBothThemes(.searchEmpty) }
+    func testSearchError() throws { try captureBothThemes(.searchError) }
+    func testSearchOffline() throws { try captureBothThemes(.searchOffline) }
+    func testComposeReply() throws { try captureBothThemes(.composeReply) }
+    func testComposeDialogs() throws { try captureBothThemes(.composeDialogs) }
 
     private func captureBothThemes(_ screen: Screen) throws {
-        let fixtures = try fixtureText()
+        let fixtures = try fixtureText(for: screen)
         for theme in ["light", "dark"] {
             do {
                 try XCTContext.runActivity(named: "\(theme)-\(screen.rawValue)") { _ in
@@ -52,11 +61,28 @@ final class ScreenshotTests: XCTestCase {
                     defer { app.terminate() }
                     if screen == .connect {
                         XCTAssertTrue(app.buttons["Pair and show mail"].waitForExistence(timeout: 15), "Connect screen did not show")
+                    } else if screen.startsWithoutInbox {
+                        XCTAssertTrue(app.tabBars.buttons["Search"].waitForExistence(timeout: 15), "App did not start")
                     } else {
                         XCTAssertTrue(element("Studio North", in: app).waitForExistence(timeout: 15), "Inbox did not load")
                     }
-                    try open(screen, in: app)
-                    capture("\(theme)-\(screen.rawValue)")
+                    if screen == .search {
+                        captureSearch(in: app, theme: theme)
+                    } else if [.searchFromPrefix, .searchEmpty, .searchError, .searchOffline].contains(screen) {
+                        captureSearchVariant(screen, in: app, theme: theme)
+                    } else if screen == .composeDialogs {
+                        captureComposeDialogs(in: app, theme: theme)
+                    } else {
+                        try open(screen, in: app)
+                        if screen == .labelFilter {
+                            let filter = app.searchFields.firstMatch
+                            guard type("proj", into: filter, in: app) else { return }
+                            capture("\(theme)-labelFilter", when: button(containing: "project", in: app))
+                        } else {
+                            capture("\(theme)-\(screen.rawValue)")
+                            captureRelated(to: screen, in: app, theme: theme)
+                        }
+                    }
                 }
             }
         }
@@ -71,7 +97,7 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
         case .reader:
             row("Studio North", in: app).tap()
-            XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
+            XCTAssertTrue(element("Here are the first sketches for Thursday.", in: app).waitForExistence(timeout: 10))
         case .newsletter:
             // The selected first message of this conversation is the HTML newsletter, so it opens expanded.
             row("Studio North", in: app).tap()
@@ -110,18 +136,13 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(app.textViews["Message body"].waitForExistence(timeout: 10))
         case .connect:
             XCTAssertTrue(app.textFields["Server address"].waitForExistence(timeout: 5))
-        case .search:
-            app.tabBars.buttons["Search"].tap()
-            let field = app.textFields["Notmuch query"]
-            XCTAssertTrue(field.waitForExistence(timeout: 10), "Query field missing")
-            field.tap()
-            field.typeText("tag:project\n")
-            XCTAssertTrue(element("Studio North", in: app).waitForExistence(timeout: 10), "No search result")
-        case .drawer:
-            app.buttons["Mailboxes and accounts"].tap()
-            XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
-        case .draftsOutbox:
-            try open(.outbox, in: app)
+        case .search, .searchFromPrefix, .searchEmpty, .searchError, .searchOffline, .composeDialogs:
+            preconditionFailure("These states have their own capture session")
+        case .composeReply:
+            row("Studio North", in: app).tap()
+            XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
+            XCTAssertTrue(tap(app.buttons["Reply"].firstMatch), "Reply button missing")
+            XCTAssertTrue(app.textViews["Message body"].waitForExistence(timeout: 10), "Reply composer did not open")
         case .labelPicker:
             row("Studio North", in: app).tap()
             XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
@@ -158,7 +179,7 @@ final class ScreenshotTests: XCTestCase {
             let preview = app.buttons["Preview"]
             let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: preview)
             XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, "Preview should be enabled")
-        case .labelManager:
+        case .labelManager, .labelFilter:
             try openSettingsLink("Labels", in: app)
             XCTAssertTrue(app.navigationBars["Labels"].waitForExistence(timeout: 10))
         case .smartFolders:
@@ -174,8 +195,262 @@ final class ScreenshotTests: XCTestCase {
             try openSettingsLink("Moves to review", in: app)
             XCTAssertTrue(element("No moves to review.", in: app).waitForExistence(timeout: 10))
         }
-        // Let sheets, menus and navigation transitions finish before capturing.
-        Thread.sleep(forTimeInterval: 1.2)
+    }
+
+    /// Reuse the open screen for related captures to avoid another app launch per image.
+    private func captureRelated(to screen: Screen, in app: XCUIApplication, theme: String) {
+        switch screen {
+        case .mailboxes:
+            capture("\(theme)-drawer")
+        case .outbox:
+            capture("\(theme)-draftsOutbox")
+        case .compose:
+            // To already holds the draft's address: tap its end and start a second recipient.
+            // Match the suggestion by address: the inbox row behind the sheet also starts with the name.
+            let to = app.textFields["compose-recipient-To"]
+            if to.waitForExistence(timeout: 5) {
+                to.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+            }
+            if app.keyboards.firstMatch.waitForExistence(timeout: 5) {
+                // The comma turns the address into a chip and empties the field; let SwiftUI
+                // apply that before typing on, or the next letters land on the old text.
+                to.typeText(",")
+                Thread.sleep(forTimeInterval: 1)
+                to.typeText(" stu")
+                let suggestion = button(containing: "studio@example.test", in: app)
+                capture("\(theme)-composeToSuggestions", when: suggestion)
+                tap(suggestion)
+            }
+            guard tap(app.buttons["Cc/Bcc"]) else { return }
+            let cc = app.textFields["compose-recipient-Cc"]
+            capture("\(theme)-composeCopyFields", when: app.textFields["compose-recipient-Bcc"])
+            guard type("fam", into: cc, in: app) else { return }
+            capture("\(theme)-composeRecipientSuggestions", when: button(containing: "Family", in: app))
+        case .labelPicker:
+            let query = app.textFields["Find or create a label"]
+            guard type("follow-up", into: query, in: app) else { return }
+            capture("\(theme)-labelPickerCreate", when: app.buttons["Create “follow-up”"].firstMatch)
+        case .move:
+            guard tap(app.buttons["Preview"]) else { return }
+            let confirm = app.buttons["Move 1 copy"]
+            guard tap(confirm, scrolling: app) else { return }
+            capture("\(theme)-moveConfirm", when: app.alerts.buttons["Move"].firstMatch)
+        case .reader:
+            guard tap(app.buttons["Show all recipients"].firstMatch) else { return }
+            capture("\(theme)-readerRecipients", when: app.buttons["Hide recipients"].firstMatch)
+        case .settings:
+            guard element("Administrator", in: app).waitForExistence(timeout: 10) else {
+                XCTFail("Settings permissions did not load")
+                return
+            }
+            guard tap(app.buttons["Notifications"].firstMatch, scrolling: app) else { return }
+            capture("\(theme)-notifications", when: app.switches["Announce new mail"])
+        case .offline:
+            guard tap(button(containing: "Changes made offline", in: app), scrolling: app) else { return }
+            capture("\(theme)-offlineChanges", when: element("Everything is in sync", in: app))
+        case .labelManager:
+            guard tap(button(containing: "project", in: app)) else { return }
+            capture("\(theme)-labelAppearance", when: app.switches["Hide from lists"])
+            guard tap(app.buttons["Rename…"].firstMatch, scrolling: app) else { return }
+            capture("\(theme)-labelRename", when: app.textFields["New label name"])
+        case .smartFolders:
+            guard tap(button(containing: "Projects", in: app)) else { return }
+            capture("\(theme)-smartFolderEditor", when: app.navigationBars["Edit smart folder"])
+        case .contacts:
+            guard tap(button(containing: "Camille Laurent", in: app)) else { return }
+            capture("\(theme)-contactEditor", when: app.navigationBars["Edit contact"])
+            guard tap(app.navigationBars["Edit contact"].buttons["Cancel"]),
+                  tap(app.buttons["Add"]), tap(app.buttons["Add group"]) else { return }
+            capture("\(theme)-contactGroupEditor", when: app.navigationBars["New group"])
+            guard tap(app.navigationBars["New group"].buttons["Cancel"]),
+                  tap(app.buttons["Import"], scrolling: app) else { return }
+            capture("\(theme)-contactImport", when: app.navigationBars["Import contacts"])
+        case .accounts:
+            guard tap(app.buttons["Add account"]) else { return }
+            capture("\(theme)-accountCreate", when: app.navigationBars["New account"])
+            guard tap(app.navigationBars["New account"].buttons["Cancel"]),
+                  tap(button(containing: "alex@example.test", in: app)) else { return }
+            capture("\(theme)-accountDetails", when: app.textFields["Folder"])
+        default:
+            break
+        }
+    }
+
+    private func capture(_ name: String, when element: XCUIElement) {
+        guard element.waitForExistence(timeout: 10), element.isHittable else {
+            XCTFail("Could not see the expected content for \(name): \(element)")
+            capture("\(name)-unexpected")
+            return
+        }
+        capture(name)
+    }
+
+    @discardableResult
+    private func tap(_ element: XCUIElement, scrolling app: XCUIApplication? = nil) -> Bool {
+        if let app {
+            for _ in 0..<5 where !element.isHittable { app.swipeUp() }
+        }
+        guard element.waitForExistence(timeout: 5), element.isHittable else {
+            XCTFail("Could not tap \(element)")
+            return false
+        }
+        element.tap()
+        return true
+    }
+
+    private func button(containing title: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", title)).firstMatch
+    }
+
+    private func captureSearch(in app: XCUIApplication, theme: String) {
+        app.tabBars.buttons["Search"].tap()
+        let field = app.textFields["Notmuch query"]
+        guard field.waitForExistence(timeout: 10) else {
+            XCTFail("Search query field missing")
+            return
+        }
+
+        guard app.staticTexts["SAVED SEARCHES"].waitForExistence(timeout: 10) else {
+            XCTFail("Search context did not load")
+            return
+        }
+
+        capture("\(theme)-searchSaved")
+
+        let suggestions = [
+            ("searchTags", "tag:", "LABELS · 6"),
+            ("searchFrom", "from:", "RECEIVED FROM · 2"),
+            ("searchTo", "to:", "SENT TO · 2"),
+        ]
+        for (screen, query, heading) in suggestions {
+            resetSearch(in: app)
+            guard type(query, into: field, in: app),
+                  app.staticTexts[heading].waitForExistence(timeout: 5) else {
+                XCTFail("Search suggestions missing for \(query)")
+                continue
+            }
+            if screen != "searchTags",
+               !app.staticTexts["CONTACTS · 2"].waitForExistence(timeout: 5) {
+                XCTFail("Address book suggestions missing for \(query)")
+                continue
+            }
+            capture("\(theme)-\(screen)")
+        }
+
+        // A typed label prefix, and a label token after another term.
+        let refined = [
+            ("searchTagPrefix", "tag:pro", "LABELS · 1"),
+            ("searchCombined", "from:camille@example.test tag:", "LABELS · 6"),
+        ]
+        for (screen, query, heading) in refined {
+            resetSearch(in: app)
+            guard type(query, into: field, in: app) else { continue }
+            capture("\(theme)-\(screen)", when: app.staticTexts[heading])
+        }
+
+        // Finish the tag token before submitting so the results replace suggestions.
+        resetSearch(in: app)
+        guard tap(field) else { return }
+        field.typeText("tag:project \n")
+        guard app.buttons["Save as folder"].waitForExistence(timeout: 10) else {
+            XCTFail("Search results did not load")
+            return
+        }
+        capture("\(theme)-search")
+
+        guard tap(app.buttons["Save as folder"]) else { return }
+        capture("\(theme)-searchSaveFolder", when: app.alerts["Save as folder"].textFields.firstMatch)
+    }
+
+    /// Search states that need their own fixture: a typed sender prefix, no results, a server
+    /// error and no connection.
+    private func captureSearchVariant(_ screen: Screen, in app: XCUIApplication, theme: String) {
+        app.tabBars.buttons["Search"].tap()
+        let field = app.textFields["Notmuch query"]
+        guard field.waitForExistence(timeout: 10) else {
+            XCTFail("Search query field missing")
+            return
+        }
+        let name = "\(theme)-\(screen.rawValue)"
+        switch screen {
+        case .searchFromPrefix:
+            guard type("from:cam", into: field, in: app) else { return }
+            guard app.staticTexts["CONTACTS · 1"].waitForExistence(timeout: 5) else {
+                XCTFail("Address book match missing for from:cam")
+                return
+            }
+            capture(name, when: app.staticTexts["RECEIVED FROM · 1"])
+        case .searchEmpty:
+            guard type("tag:archive-2019 \n", into: field, in: app) else { return }
+            captureSettled(name, showing: "No messages", in: app)
+        case .searchError:
+            guard type("frm:camille \n", into: field, in: app) else { return }
+            captureSettled(name, showing: "check the query syntax", in: app)
+        case .searchOffline:
+            guard type("tag:project \n", into: field, in: app) else { return }
+            // Results remembered from an earlier online search show under an offline banner;
+            // without them the empty state says so. Both mention being offline.
+            captureSettled(name, showing: "offline", in: app)
+        default:
+            XCTFail("\(screen) is not a search variant")
+        }
+    }
+
+    /// The Mail tab shows the same empty, error or offline state from the same fixture, so its
+    /// hidden copy may match first: wait for the text to exist, let the view settle, then capture.
+    private func captureSettled(_ name: String, showing text: String, in app: XCUIApplication) {
+        let match = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
+        guard match.waitForExistence(timeout: 10) else {
+            XCTFail("Could not see \"\(text)\" for \(name)")
+            // Keep what did show, to diagnose the failed step.
+            capture("\(name)-unexpected")
+            return
+        }
+        Thread.sleep(forTimeInterval: 1)
+        capture(name)
+    }
+
+    /// Compose confirmations and the Insert menu, from a new message.
+    private func captureComposeDialogs(in app: XCUIApplication, theme: String) {
+        guard tap(app.buttons["Compose"]), app.textViews["Message body"].waitForExistence(timeout: 10) else {
+            XCTFail("Composer did not open")
+            return
+        }
+        if tap(app.buttons["Review & Send"]) {
+            capture("\(theme)-composeSendReview", when: app.buttons["Send"])
+            dismissDialog(in: app)
+        }
+        if tap(app.buttons["Discard draft"], scrolling: app) {
+            capture("\(theme)-composeDiscard", when: app.buttons["Discard Draft"])
+            dismissDialog(in: app)
+        }
+        guard tap(app.buttons["Insert"], scrolling: app) else { return }
+        capture("\(theme)-composeInsert", when: app.buttons["Meeting follow-up"])
+    }
+
+    /// Closes a confirmation dialog: with its Cancel button, or by tapping outside when it shows as a popover.
+    private func dismissDialog(in app: XCUIApplication) {
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.waitForExistence(timeout: 2), cancel.isHittable {
+            cancel.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        }
+    }
+
+    private func resetSearch(in app: XCUIApplication) {
+        let clear = app.buttons["Clear query"]
+        if clear.exists { clear.tap() }
+    }
+
+    private func type(_ text: String, into field: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard tap(field) else { return false }
+        guard app.keyboards.firstMatch.waitForExistence(timeout: 5) else {
+            XCTFail("The keyboard did not appear for \(field)")
+            return false
+        }
+        field.typeText(text)
+        return true
     }
 
     /// Reader → "Message actions" menu → the named item.
@@ -194,10 +469,7 @@ final class ScreenshotTests: XCTestCase {
     private func openSettingsLink(_ title: String, in app: XCUIApplication) throws {
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
-        let link = app.buttons[title].firstMatch
-        for _ in 0..<5 where !link.isHittable { app.swipeUp() }
-        XCTAssertTrue(link.waitForExistence(timeout: 5), "\(title) is missing from Settings")
-        link.tap()
+        tap(app.buttons[title].firstMatch, scrolling: app)
     }
 
     /// SwiftUI merges a button's texts into one accessibility label, so match by containment.
@@ -216,9 +488,53 @@ final class ScreenshotTests: XCTestCase {
         add(attachment)
     }
 
-    private func fixtureText() throws -> String {
+    private func fixtureText(for screen: Screen) throws -> String {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mail", withExtension: "json"),
                                 "UITests/Fixtures/mail.json is missing from the test bundle")
-        return try String(contentsOf: url, encoding: .utf8)
+        let data = try Data(contentsOf: url)
+        var fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var routes = try XCTUnwrap(fixture["routes"] as? [String: [String: Any]])
+        switch screen {
+        case .reader:
+            // Keep the newsletter formatted while the reader walkthrough shows the plain-text view.
+            var route = try XCTUnwrap(routes["GET /preferences"])
+            var preferences = try XCTUnwrap(route["json"] as? [String: Any])
+            var reader = try XCTUnwrap(preferences["reader"] as? [String: Any])
+            reader["prefer_text"] = true
+            preferences["reader"] = reader
+            route["json"] = preferences
+            routes["GET /preferences"] = route
+        case .searchFromPrefix:
+            // The server filters correspondents by the typed text; the fixture answers one list,
+            // so keep what matches "cam" and add a sender that is not in the address book.
+            let response = try XCTUnwrap(routes["POST /correspondents"]?["json"] as? [String: Any])
+            let all = try XCTUnwrap(response["correspondents"] as? [[String: Any]])
+            let matching = all.filter { row in
+                ["name", "address"].contains { (row[$0] as? String)?.lowercased().contains("cam") == true }
+            }
+            let library: [String: Any] = [
+                "name": "Campus Library", "address": "library@campus.example.test", "count": 3, "last": 1794800000,
+            ]
+            routes["POST /correspondents"] = ["json": ["correspondents": matching + [library]]]
+        case .searchEmpty:
+            var route = try XCTUnwrap(routes["GET /search"])
+            var page = try XCTUnwrap(route["json"] as? [String: Any])
+            page["total"] = 0
+            page["matched"] = 0
+            for key in ["slots", "messages", "thread_stats"] { page[key] = [Any]() }
+            route["json"] = page
+            routes["GET /search"] = route
+        case .searchError:
+            routes["GET /search"] = [
+                "status": 400,
+                "json": ["error": "Unable to run this search; check the query syntax."],
+            ]
+        case .searchOffline:
+            routes["GET /search"] = ["unreachable": true]
+        default:
+            return String(decoding: data, as: UTF8.self)
+        }
+        fixture["routes"] = routes
+        return String(decoding: try JSONSerialization.data(withJSONObject: fixture), as: UTF8.self)
     }
 }
