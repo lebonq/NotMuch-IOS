@@ -62,6 +62,7 @@ struct MailboxView: View {
     @ObservedObject private var journal = OfflineJournal.shared
     @State private var showChanges = false
     @State private var tab = MailTab.mail
+    @ObservedObject private var searchRouter = SearchRouter.shared
     @State private var openedMessage: MailSummary?
     @State private var showDrawer = false
     @State private var lastSync: Date?
@@ -115,6 +116,9 @@ struct MailboxView: View {
             }
             .tabItem { Label("Settings", systemImage: "gearshape") }
             .tag(MailTab.settings)
+        }
+        .onChange(of: searchRouter.pending) { _, query in
+            if query != nil { tab = .search }
         }
         .sheet(item: $composer) { target in
             ComposeView(server: server, target: target, accounts: accounts, onSessionExpired: onSessionExpired)
@@ -393,7 +397,8 @@ struct MailboxView: View {
                     openedMessage = neighbour(of: message, step: 1)
                 },
                 position: rows.firstIndex(where: { $0.id == message.id }).map { $0 + 1 },
-                total: rows.count
+                total: rows.count,
+                onOpenMessage: { openedMessage = $0 }
             )
             .id(message.id)
         }

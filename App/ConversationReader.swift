@@ -19,6 +19,8 @@ struct ConversationReader: View {
     /// One-based position of this conversation in the list and the list size, when known.
     var position: Int?
     var total: Int?
+    /// Opens another message (an earlier one from the sender) in this reader.
+    var onOpenMessage: ((MailSummary) -> Void)?
 
     /// The conversation as loaded; `conversation` adds changes still waiting for the server.
     @State private var loadedConversation: MailConversation?
@@ -38,6 +40,9 @@ struct ConversationReader: View {
     @State private var downloadingSource = false
     @State private var preferTextOverride: Bool?
     @State private var labelling = false
+    @StateObject private var find = ReaderFind()
+    @State private var finding = false
+    @State private var unreadOnly = false
     /// Every label of the mailbox (`GET /tags`), loaded when the label sheet opens.
     @State private var mailboxLabels: [String] = []
 
@@ -76,13 +81,15 @@ struct ConversationReader: View {
                             Text("The selected message is no longer available.")
                                 .foregroundStyle(Color.nmMuted).padding(.top, 8)
                         }
+                        if conversation.messages.count > 1 { unreadFilter(conversation) }
                         Divider().padding(.top, 10)
-                        ForEach(conversation.messages) { message in
+                        ForEach(visibleMessages(conversation)) { message in
                             ReaderCard(
                                     server: server, message: message, tagColors: tagColors,
                                     expanded: message.id == selected.id, onSessionExpired: onSessionExpired,
                                     offline: conversationIsOffline, preferText: preferText,
                                     preferences: preferences,
+                                    find: find, findActive: finding && message.id == targetMessage?.id,
                                     onAutomaticRead: canChange ? { await markOpenedRead(message.id) } : nil
                                 )
                                 .id(message.id)
@@ -99,10 +106,15 @@ struct ConversationReader: View {
             .onChange(of: conversation != nil) { _, loaded in
                 if loaded { scroll.scrollTo(selected.id, anchor: .top) }
             }
+            .onChange(of: find.scrollRequest) { _, _ in
+                withAnimation { scroll.scrollTo(find.scrollID, anchor: .center) }
+            }
         }
         .background(Color.nmBackground)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let target = targetMessage, !conversationIsOffline || journal.available {
+            if finding {
+                FindBar(find: find) { finding = false; find.reset() }
+            } else if let target = targetMessage, !conversationIsOffline || journal.available {
                 actionBar(target)
             }
         }
@@ -110,7 +122,8 @@ struct ConversationReader: View {
             if let target = targetMessage {
                 MessageDetailsView(
                     server: server, messageID: target.id,
-                    hasUnsubscribe: target.details.hasUnsubscribe == true, onSessionExpired: onSessionExpired
+                    hasUnsubscribe: target.details.hasUnsubscribe == true, onSessionExpired: onSessionExpired,
+                    summary: target.summary, details: target.details, onOpenMessage: onOpenMessage
                 )
             }
         }
@@ -190,6 +203,26 @@ struct ConversationReader: View {
         return conversation.messages.last
     }
 
+    /// The messages shown: all, or only unread ones plus the message that was opened.
+    private func visibleMessages(_ conversation: MailConversation) -> [OpenedMail] {
+        guard unreadOnly else { return conversation.messages }
+        let ids = Set(ConversationFilter.visibleIDs(
+            conversation.messages.map { (id: $0.id, unread: $0.summary.tags.contains("unread")) },
+            unreadOnly: true, openID: selected.id
+        ))
+        return conversation.messages.filter { ids.contains($0.id) }
+    }
+
+    private func unreadFilter(_ conversation: MailConversation) -> some View {
+        let unread = conversation.messages.filter { $0.summary.tags.contains("unread") }.count
+        return Picker("Show", selection: $unreadOnly) {
+            Text("All").tag(false)
+            Text("Unread \(unread)").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .padding(.top, 8)
+    }
+
     private func conversationHeader(_ conversation: MailConversation) -> some View {
         let labels = Array(Set(conversation.messages.flatMap { MailStyle.userTags($0.summary.tags) })).sorted()
         let attachments = conversation.messages.reduce(0) { $0 + $1.details.attachments.count }
@@ -244,6 +277,7 @@ struct ConversationReader: View {
                     }
                     Divider()
                 }
+                Button("Find in message", systemImage: "magnifyingglass") { finding = true }
                 Button("Message details…", systemImage: "info.circle") { showDetails = true }
                 if canWrite && canMove && !conversationIsOffline {
                     Button("Move to folder…", systemImage: "folder") { moving = true }
@@ -446,6 +480,8 @@ private struct ReaderCard: View {
     let offline: Bool
     let preferences: ReaderPreferences
     let preferText: Bool
+    @ObservedObject var find: ReaderFind
+    let findActive: Bool
     let onAutomaticRead: (() async -> Void)?
     let message: OpenedMail
     let tagColors: [String: String]
@@ -464,8 +500,11 @@ private struct ReaderCard: View {
         server: MailServer, message: OpenedMail, tagColors: [String: String],
         expanded: Bool, onSessionExpired: @escaping (MailError) -> Void,
         offline: Bool, preferText: Bool, preferences: ReaderPreferences,
+        find: ReaderFind, findActive: Bool,
         onAutomaticRead: (() async -> Void)?
     ) {
+        _find = ObservedObject(wrappedValue: find)
+        self.findActive = findActive
         self.server = server
         self.onSessionExpired = onSessionExpired
         self.offline = offline
@@ -501,6 +540,9 @@ private struct ReaderCard: View {
         .sheet(item: $preview) { file in
             AttachmentPreview(file: file)
         }
+        .onChange(of: find.query) { _, _ in reportTextFind() }
+        .onChange(of: find.current) { _, _ in reportTextFind() }
+        .onChange(of: findActive) { _, _ in reportTextFind() }
         .task(id: expanded) {
             guard expanded, !message.details.attachments.isEmpty else { return }
             savedAttachments = await ConversationCache.shared.savedAttachments(
@@ -547,7 +589,10 @@ private struct ReaderCard: View {
             if downloading { ProgressView("Opening attachment") }
             if let downloadError { Text(downloadError).foregroundStyle(Color.nmError) }
             if message.hasHtml, !offline, !preferText {
-                FormattedMessageView(server: server, id: message.id, onSessionExpired: onSessionExpired)
+                FormattedMessageView(
+                    server: server, id: message.id, onSessionExpired: onSessionExpired,
+                    find: find, findActive: findActive && expanded
+                )
             } else {
                 plainText
             }
@@ -624,8 +669,11 @@ private struct ReaderCard: View {
         if let failure = message.details.bodyError {
             Text(failure).foregroundStyle(Color.nmError)
         }
-        let body = showFullBody ? message.body : message.foldedBody
-        if !body.isEmpty {
+        // While searching, the whole text is shown so a match inside a folded quote is found.
+        let body = showFullBody || textSearching ? message.body : message.foldedBody
+        if textSearching && !body.isEmpty {
+            FindHighlightedText(text: body, query: find.query, current: find.current, anchorPrefix: textAnchorPrefix)
+        } else if !body.isEmpty {
             Text(body).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if message.details.bodyError == nil && message.hiddenLines == 0 {
@@ -636,6 +684,24 @@ private struct ReaderCard: View {
                 showFullBody.toggle()
             }
         }
+    }
+
+    private var textAnchorPrefix: String { "find-text-\(message.id)-" }
+
+    private var rendersHTML: Bool { message.hasHtml && !offline && !preferText }
+
+    private var textSearching: Bool {
+        findActive && expanded && !rendersHTML && !find.query.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// Reports the match count of the plain-text view and scrolls the current match into view.
+    private func reportTextFind() {
+        guard findActive, expanded, !rendersHTML else { return }
+        let hits = TextFind.hits(in: message.body, query: find.query)
+        if find.count != hits.count { find.count = hits.count }
+        guard !hits.isEmpty else { return }
+        let index = min(max(find.current, 0), hits.count - 1)
+        find.requestScroll(to: "\(textAnchorPrefix)\(hits[index].line)")
     }
 
     private func attachmentNote(_ attachment: MailAttachment, saved: Bool) -> String {

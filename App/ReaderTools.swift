@@ -47,6 +47,109 @@ extension MailServer {
     }
 }
 
+// MARK: Details logic
+
+/// Port of `protocol::mail::earlier_from_sender_query`: the raw notmuch query for older mail
+/// from one sender. notmuch date range endpoints are inclusive, so the range ends one second
+/// before `before` (epoch seconds), and the message itself is excluded.
+enum EarlierFromSender {
+    static func query(sender: String, messageID: String, before: Int) -> String? {
+        let sender = sender.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sender.isEmpty,
+              !sender.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+        else { return nil }
+        let end = before == Int.min ? before : before - 1
+        return "from:\"\(quote(sender))\" and date:..@\(end) and not id:\"\(quote(messageID))\""
+    }
+
+    /// The "All from sender" search: every message from the address, across the whole store.
+    static func allQuery(sender: String) -> String? {
+        let sender = sender.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sender.isEmpty,
+              !sender.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+        else { return nil }
+        return "from:\"\(quote(sender))\""
+    }
+
+    private static func quote(_ value: String) -> String {
+        value.replacingOccurrences(of: "\"", with: "\"\"")
+    }
+}
+
+/// Authentication-Results verdicts. Only a header from a configured trusted server counts as
+/// a verdict; every other header is an unverified claim by whoever wrote it.
+enum AuthVerdicts {
+    enum Tone: Equatable { case pass, fail, neutral }
+
+    struct Row: Equatable, Identifiable {
+        let method: String
+        let result: String
+        let domain: String?
+        var id: String { method + "/" + result + "/" + (domain ?? "") }
+        var label: String { method.uppercased() }
+        var tone: Tone { AuthVerdicts.tone(result) }
+    }
+
+    struct Summary: Equatable {
+        /// The topmost header from a trusted server, as the desktop selects it.
+        var trustedServer: String?
+        var trusted: [Row] = []
+        /// Servers whose headers are not trusted, in message order.
+        var unverifiedServers: [String] = []
+        var unverified: [Row] = []
+    }
+
+    static func tone(_ result: String) -> Tone {
+        switch result.lowercased() {
+        case "pass": return .pass
+        case "fail", "hardfail", "permerror", "temperror": return .fail
+        default: return .neutral
+        }
+    }
+
+    static func summarize(_ headers: [AuthHeader], trustedIDs: [String]) -> Summary {
+        let trusted = Set(trustedIDs.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+        func isTrusted(_ header: AuthHeader) -> Bool {
+            guard let id = header.authservId?.trimmingCharacters(in: .whitespaces).lowercased(), !id.isEmpty else { return false }
+            return trusted.contains(id)
+        }
+        func rows(_ header: AuthHeader) -> [Row] {
+            header.results.map { Row(method: $0.method, result: $0.result, domain: $0.domain) }
+        }
+        var summary = Summary()
+        let chosen = headers.firstIndex(where: isTrusted)
+        for (index, header) in headers.enumerated() {
+            if index == chosen {
+                summary.trustedServer = header.authservId
+                summary.trusted = rows(header)
+            } else {
+                summary.unverifiedServers.append(header.authservId ?? "unknown server")
+                summary.unverified += rows(header)
+            }
+        }
+        return summary
+    }
+}
+
+/// Opens the Search tab with a query. The Mail tab selects the Search tab and the Search tab
+/// runs the query, so a sheet deep in the reader needs no knowledge of either.
+@MainActor final class SearchRouter: ObservableObject {
+    static let shared = SearchRouter()
+    @Published var pending: String?
+
+    func open(_ query: String) { pending = query }
+}
+
+extension MailServer {
+    /// `reader.trusted_authserv_ids`; empty when the server does not send the key.
+    func trustedAuthservIDs() async throws -> [String] {
+        let (data, _) = try await request(["preferences"])
+        let document = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let reader = document?["reader"] as? [String: Any]
+        return (reader?["trusted_authserv_ids"] as? [String]) ?? []
+    }
+}
+
 // MARK: Sheet
 
 /// Headers, MIME structure and unsubscribe options of one message. Every section pages
@@ -56,6 +159,11 @@ struct MessageDetailsView: View {
     let messageID: String
     let hasUnsubscribe: Bool
     let onSessionExpired: (MailError) -> Void
+    /// The message being inspected; the readable summary, verdicts and sender history need it.
+    var summary: MailSummary?
+    var details: MailDetails?
+    /// Opens an earlier message of the sender in the reader.
+    var onOpenMessage: ((MailSummary) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -77,6 +185,10 @@ struct MessageDetailsView: View {
     @State private var pendingOption: UnsubscribeOption?
     @State private var confirmOption = false
 
+    @State private var trustedIDs: [String]?
+    @State private var earlier: [MailSummary] = []
+    @State private var earlierLoaded = false
+
     @State private var busy = false
     @State private var error: String?
 
@@ -84,6 +196,11 @@ struct MessageDetailsView: View {
         NavigationStack {
             List {
                 if let error { Text(error).foregroundStyle(.red) }
+                if let summary {
+                    thisMessageSection(summary)
+                    authenticationSection
+                    earlierSection(summary)
+                }
                 headersSection
                 mimeSection
                 if hasUnsubscribe { unsubscribeSection }
@@ -107,11 +224,179 @@ struct MessageDetailsView: View {
                 Text("\(option.label)\n\(option.url)\nThe link is sent by the message author; open it only if you trust it.")
             }
             .task {
+                if summary != nil { await loadTrustedIDs() }
+                await loadEarlier()
                 await loadHeaders(more: false)
                 await loadParts(more: false)
                 if hasUnsubscribe { await loadOptions() }
             }
         }
+    }
+
+    // MARK: Readable summary
+
+    private func copyRow(_ title: String, _ value: String?, mono: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.system(size: 13)).foregroundStyle(Color.nmMuted).frame(width: 78, alignment: .leading)
+            if let value, !value.isEmpty {
+                Text(value)
+                    .font(mono ? .system(size: 12).monospaced() : .system(size: 14))
+                    .foregroundStyle(Color.nmText)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if mono {
+                    Button { UIPasteboard.general.string = value } label: {
+                        Image(systemName: "doc.on.doc").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.nmFaint)
+                    .accessibilityLabel("Copy \(title)")
+                }
+            } else {
+                Text("\u{2014}").foregroundStyle(Color.nmFaint).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .listRowBackground(Color.nmPanel)
+    }
+
+    private func thisMessageSection(_ summary: MailSummary) -> some View {
+        let from = summary.senderName.isEmpty || summary.senderName == summary.sender
+            ? summary.sender : "\(summary.senderName) <\(summary.sender)>"
+        return Section {
+            if summary.date != nil { copyRow("Date", MailStyle.longDate(summary.date), mono: false) }
+            copyRow("From", from, mono: false)
+            copyRow("Message-ID", details?.messageId, mono: true)
+            if let reply = details?.inReplyTo, !reply.isEmpty { copyRow("In-Reply-To", reply, mono: true) }
+            copyRow("List-Id", details?.listId, mono: true)
+            if let replyTo = details?.replyTo, !replyTo.isEmpty {
+                copyRow("Reply-To", replyTo.joined(separator: ", "), mono: false)
+            }
+        } header: {
+            SectionHeader("This message").listRowInsets(EdgeInsets())
+        }
+    }
+
+    @ViewBuilder private var authenticationSection: some View {
+        let headers = details?.authHeaders ?? []
+        let verdicts = AuthVerdicts.summarize(headers, trustedIDs: trustedIDs ?? [])
+        Section {
+            if headers.isEmpty {
+                Text("No Authentication-Results header").foregroundStyle(.secondary).listRowBackground(Color.nmPanel)
+            } else if verdicts.trusted.isEmpty && verdicts.trustedServer == nil {
+                Text("No trusted verdict").foregroundStyle(Color.nmText).listRowBackground(Color.nmPanel)
+            }
+            if let server = verdicts.trustedServer {
+                Text("Trusted server: \(server)").font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+                    .listRowBackground(Color.nmPanel)
+                verdictRow(verdicts.trusted, trusted: true)
+            }
+            if !verdicts.unverifiedServers.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Unverified header claims: \(verdicts.unverifiedServers.joined(separator: ", "))")
+                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+                    if verdicts.trusted.isEmpty { verdictFlow(verdicts.unverified, trusted: false) }
+                    Text("These are what the sending server reported; the app does not check signatures.")
+                        .font(.system(size: 12)).foregroundStyle(Color.nmFaint)
+                }
+                .listRowBackground(Color.nmPanel)
+            }
+        } header: {
+            SectionHeader("Authentication").listRowInsets(EdgeInsets())
+        }
+    }
+
+    private func verdictRow(_ rows: [AuthVerdicts.Row], trusted: Bool) -> some View {
+        verdictFlow(rows, trusted: trusted).listRowBackground(Color.nmPanel)
+    }
+
+    @ViewBuilder private func verdictFlow(_ rows: [AuthVerdicts.Row], trusted: Bool) -> some View {
+        if rows.isEmpty {
+            Text("No supported verdicts").font(.system(size: 12)).foregroundStyle(Color.nmFaint)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(rows) { row in
+                    HStack(spacing: 8) {
+                        Text("\(row.label) \(row.result)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .foregroundStyle(chipColor(row.tone, trusted: trusted))
+                            .background(Capsule().fill(chipColor(row.tone, trusted: trusted).opacity(0.16)))
+                        if let domain = row.domain, !domain.isEmpty {
+                            Text(domain).font(.system(size: 12)).foregroundStyle(Color.nmSecondary).lineLimit(1)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    private func chipColor(_ tone: AuthVerdicts.Tone, trusted: Bool) -> Color {
+        guard trusted else { return Color.nmMuted }
+        switch tone {
+        case .pass: return Color(red: 0.16, green: 0.6, blue: 0.34)
+        case .fail: return Color.nmError
+        case .neutral: return Color.nmMuted
+        }
+    }
+
+    @ViewBuilder private func earlierSection(_ summary: MailSummary) -> some View {
+        if let all = EarlierFromSender.allQuery(sender: summary.sender) {
+            let name = summary.senderName.isEmpty ? summary.sender : summary.senderName
+            Section {
+                if earlierLoaded, earlier.isEmpty {
+                    Text("No earlier mail from this sender.").foregroundStyle(.secondary).listRowBackground(Color.nmPanel)
+                }
+                ForEach(earlier) { item in
+                    Button {
+                        onOpenMessage?(item)
+                        dismiss()
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(item.subject.isEmpty ? "(No subject)" : item.subject)
+                                .font(.system(size: 14)).foregroundStyle(Color.nmText).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(MailStyle.listDate(item.date)).font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(onOpenMessage == nil)
+                    .listRowBackground(Color.nmPanel)
+                }
+                Button {
+                    SearchRouter.shared.open(all)
+                    dismiss()
+                } label: {
+                    Text("All from \(name)\u{2026}").frame(minHeight: 44, alignment: .leading)
+                }
+                .listRowBackground(Color.nmPanel)
+            } header: {
+                SectionHeader("Earlier from this sender").listRowInsets(EdgeInsets())
+            }
+        }
+    }
+
+    @MainActor private func loadTrustedIDs() async {
+        do { trustedIDs = try await server.trustedAuthservIDs() }
+        catch {
+            if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
+            trustedIDs = []
+        }
+    }
+
+    @MainActor private func loadEarlier() async {
+        guard let summary, let date = MailStyle.parse(summary.date),
+              let query = EarlierFromSender.query(
+                sender: summary.sender, messageID: summary.id, before: Int(date.timeIntervalSince1970)
+              ) else { earlierLoaded = true; return }
+        do {
+            let page = try await server.search(SearchScope(query: query), page: 0, size: 5)
+            earlier = Array(page.page.messages.prefix(5))
+        } catch {
+            if let failure = error as? MailError, failure.expired { onSessionExpired(failure); return }
+        }
+        earlierLoaded = true
     }
 
     @ViewBuilder private var headersSection: some View {

@@ -365,6 +365,25 @@ struct MailDetails: Decodable {
     let bodyError: String?
     let attachments: [MailAttachment]
     let hasUnsubscribe: Bool?
+    /// Added by newer servers; nil on older servers and in offline copies saved before they existed.
+    let messageId: String?
+    let inReplyTo: String?
+    let listId: String?
+    let replyTo: [String]?
+    let authHeaders: [AuthHeader]?
+}
+
+/// One `Authentication-Results` header as the server parsed it.
+struct AuthHeader: Decodable, Hashable {
+    let authservId: String?
+    let results: [AuthResult]
+    let raw: String?
+}
+
+struct AuthResult: Decodable, Hashable {
+    let method: String
+    let result: String
+    let domain: String?
 }
 
 struct MailAttachment: Decodable, Identifiable {
