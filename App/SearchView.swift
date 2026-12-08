@@ -25,42 +25,76 @@ enum RecentQueries {
     }
 }
 
-private struct ChipFlow: Layout {
-    var spacing: CGFloat = 6
+extension RecentQueries {
+    /// Forgets every remembered search stored under `key`.
+    static func clear(key: String, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+    }
+}
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 320
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0 && x + size.width > width {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: width, height: y + rowHeight)
+/// Spots a mistyped operator ("form:camille") so the screen can offer the corrected query.
+enum OperatorHint {
+    struct Suggestion: Equatable {
+        /// The word as corrected, for example `from:camille`.
+        let word: String
+        /// The whole query with that word corrected.
+        let query: String
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
+    static let known: [String] = [
+        "from", "to", "cc", "bcc", "tag", "is", "has", "date", "subject", "body", "id", "thread",
+        "folder", "path", "attachment", "mimetype", "lastmod", "property", "query", "sexp",
+    ]
+
+    /// Edit distance where swapping two neighbours counts as one edit.
+    static func distance(_ a: String, _ b: String) -> Int {
+        let x = Array(a), y = Array(b)
+        if x.isEmpty { return y.count }
+        if y.isEmpty { return x.count }
+        var d = Array(repeating: Array(repeating: 0, count: y.count + 1), count: x.count + 1)
+        for i in 0...x.count { d[i][0] = i }
+        for j in 0...y.count { d[0][j] = j }
+        for i in 1...x.count {
+            for j in 1...y.count {
+                let cost = x[i - 1] == y[j - 1] ? 0 : 1
+                d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+                if i > 1, j > 1, x[i - 1] == y[j - 2], x[i - 2] == y[j - 1] {
+                    d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+                }
             }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
         }
+        return d[x.count][y.count]
+    }
+
+    /// The first word whose operator is unknown but one edit from a known one.
+    static func suggestion(for query: String) -> Suggestion? {
+        var words: [(range: Range<String.Index>, text: String)] = []
+        var start: String.Index?
+        var inQuote = false
+        var index = query.startIndex
+        while index < query.endIndex {
+            let ch = query[index]
+            if ch == "\"" { inQuote.toggle() }
+            if ch.isWhitespace && !inQuote {
+                if let s = start { words.append((s..<index, String(query[s..<index]))); start = nil }
+            } else if start == nil { start = index }
+            index = query.index(after: index)
+        }
+        if let s = start { words.append((s..<query.endIndex, String(query[s...]))) }
+        for word in words {
+            var text = word.text
+            var dash = ""
+            if text.hasPrefix("-") { dash = "-"; text.removeFirst() }
+            guard let colon = text.firstIndex(of: ":") else { continue }
+            let name = text[..<colon].lowercased()
+            guard name.count >= 2, !known.contains(name) else { continue }
+            guard let match = known.first(where: { distance(name, $0) == 1 }) else { continue }
+            let fixed = dash + match + text[colon...]
+            var corrected = query
+            corrected.replaceSubrange(word.range, with: fixed)
+            return Suggestion(word: fixed, query: corrected)
+        }
+        return nil
     }
 }
 
@@ -202,34 +236,6 @@ struct SearchView: View {
             .nmClearsTabBar()
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    if let correspondents {
-                        CorrespondentCapsules(
-                            rows: Array(correspondents.all.prefix(CorrespondentSuggestions.accessoryCount)),
-                            onPick: accept
-                        )
-                    } else if let suggestions, !suggestions.items.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(suggestions.items.prefix(TagSuggestions.accessoryCount), id: \.name) { item in
-                                    Button { accept(item.name) } label: {
-                                        HStack(spacing: 5) {
-                                            Circle().fill(dot(item.name)).frame(width: 8, height: 8)
-                                            Text(item.name).font(.system(size: 13)).foregroundStyle(Color.nmText)
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Color.nmRaised, in: Capsule())
-                                        .overlay(Capsule().stroke(Color.nmLine, lineWidth: 1))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             .navigationDestination(item: $opened) { message in
                 ConversationReader(
                     server: server, selected: message, tagColors: tagColors,
@@ -272,7 +278,13 @@ struct SearchView: View {
 
     @ViewBuilder private var messages: some View {
         if let error {
-            Text(error).foregroundStyle(.red)
+            SearchErrorCard(message: error, hint: OperatorHint.suggestion(for: query)) { fixed in
+                query = fixed
+                Task { await run(fixed) }
+            }
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+            .listRowBackground(Color.nmBackground)
         }
         if let notice {
             Text(notice).font(.footnote).foregroundStyle(Color.nmMuted)
@@ -305,7 +317,7 @@ struct SearchView: View {
                             .foregroundStyle(Color.nmMuted)
                     }
                 }
-                .frame(height: 38)
+                .frame(height: 48)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -315,31 +327,39 @@ struct SearchView: View {
     }
 
     @ViewBuilder private var operatorChips: some View {
-                ChipFlow {
-                    ForEach(Self.operators, id: \.self) { op in
-                        Button {
-                            query = SearchQuery.insert(op, into: query)
-                        } label: {
-                            Text(op)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(Color.nmSecondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(Color.nmRaised, in: Capsule())
-                                .overlay(Capsule().stroke(Color.nmLine, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Self.operators, id: \.self) { op in
+                    Button {
+                        query = SearchQuery.insert(op, into: query)
+                    } label: {
+                        Text(op)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(Color.nmMuted)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(Color.nmRaised, in: Capsule())
+                            .overlay(Capsule().stroke(Color.nmLine, lineWidth: 1))
                     }
+                    .buttonStyle(.plain)
                 }
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
-                .listRowBackground(Color.nmBackground)
+            }
+            .padding(.horizontal, 14)
+        }
+        .frame(height: 34)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        .listRowBackground(Color.nmBackground)
+        Rectangle().fill(Color.nmDivider).frame(height: 1)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.nmBackground)
     }
 
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(Color.nmMuted)
-            TextField("Notmuch query", text: $query)
+            TextField("", text: $query, prompt: Text("Search mail").font(.system(size: 15)))
                 .font(.system(size: 14, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -382,8 +402,8 @@ struct SearchView: View {
                     .listRowBackground(Color.nmBackground)
                 }
             } else {
-                OfflineBanner(
-                    text: "\(offlineRows.count) saved result\(offlineRows.count == 1 ? "" : "s") \u{00B7} offline",
+                SearchOfflineBanner(
+                    text: "Offline \u{00B7} showing \(offlineRows.count) saved result\(offlineRows.count == 1 ? "" : "s")",
                     onRetry: { Task { await run(searchedQuery) } }
                 )
                 .listRowSeparator(.hidden)
@@ -413,7 +433,7 @@ struct SearchView: View {
     @ViewBuilder private var onlineResults: some View {
         HStack {
             Text(metaText)
-                .font(.system(size: 12).monospacedDigit())
+                .font(.system(size: 13).monospacedDigit())
                 .foregroundStyle(Color.nmMuted)
             Spacer()
             Button {
@@ -421,17 +441,16 @@ struct SearchView: View {
                 askingName = true
             } label: {
                 Text("Save as folder")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color.accentColor)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
+        .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 4))
         .listRowBackground(Color.nmBackground)
         resultGroups
         if loading {
@@ -444,55 +463,108 @@ struct SearchView: View {
                 .listRowSeparator(.hidden)
                 .onAppear { Task { await loadMore() } }
         } else if (results?.rows.isEmpty ?? true) && error == nil {
-            ContentUnavailableView("No messages", systemImage: "tray")
+            NMStateCard(
+                systemImage: "tray",
+                title: "No messages",
+                message: "Nothing matches \u{201C}\(searchedQuery)\u{201D}.",
+                actions: [NMStateCard.Action("Edit query", prominent: true) { fieldFocused = true }]
+            )
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 24, leading: 16, bottom: 6, trailing: 16))
+            .listRowBackground(Color.nmBackground)
         }
     }
 
     @ViewBuilder private var idleSections: some View {
         if !saved.isEmpty {
-            Section {
-                ForEach(saved, id: \.name) { folder in
+            idleHeader("Saved searches")
+            idleCard {
+                ForEach(Array(saved.enumerated()), id: \.element.name) { index, folder in
+                    if index > 0 { Rectangle().fill(Color.nmDivider).frame(height: 1) }
                     Button {
                         query = folder.query
                         Task { await run(folder.query) }
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(folder.name)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(Color.nmText)
-                            Text(folder.query)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(Color.nmMuted)
-                                .lineLimit(1)
+                        HStack(spacing: 10) {
+                            Image(systemName: "bookmark").foregroundStyle(Color.accentColor)
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(folder.name)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(Color.nmText)
+                                Text(folder.query)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(Color.nmMuted)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
                         }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 52)
+                        .contentShape(Rectangle())
                     }
-                    .listRowBackground(Color.nmBackground)
+                    .buttonStyle(.plain)
                 }
-            } header: {
-                SectionHeader("Saved searches")
             }
         }
         if !recent.isEmpty {
-            Section {
-                ForEach(recent, id: \.self) { item in
+            idleHeader("Recent", clear: {
+                RecentQueries.clear(key: recentKey)
+                recent = []
+            })
+            idleCard {
+                ForEach(Array(recent.enumerated()), id: \.element) { index, item in
+                    if index > 0 { Rectangle().fill(Color.nmDivider).frame(height: 1) }
                     Button {
                         query = item
                         Task { await run(item) }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "clock").foregroundStyle(Color.nmMuted)
+                        HStack(spacing: 10) {
+                            Image(systemName: "clock").foregroundStyle(Color.nmMuted).frame(width: 20)
                             Text(item)
                                 .font(.system(size: 13, design: .monospaced))
                                 .foregroundStyle(Color.nmText)
                                 .lineLimit(1)
+                            Spacer(minLength: 0)
                         }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .listRowBackground(Color.nmBackground)
+                    .buttonStyle(.plain)
                 }
-            } header: {
-                SectionHeader("Recent")
             }
         }
+    }
+
+    private func idleHeader(_ title: String, clear: (() -> Void)? = nil) -> some View {
+        HStack(spacing: 0) {
+            SectionHeader(title).padding(.leading, 6)
+            if let clear {
+                Button(action: clear) {
+                    Text("Clear")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear recent searches")
+            }
+        }
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.nmBackground)
+    }
+
+    private func idleCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.nmLine, lineWidth: 1))
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
+            .listRowBackground(Color.nmBackground)
     }
 
     private var metaText: String {
@@ -701,5 +773,69 @@ struct SearchView: View {
     @MainActor private func present(_ failure: Error) {
         if let mailError = failure as? MailError, mailError.expired { onSessionExpired(mailError) }
         else { error = failure.localizedDescription }
+    }
+}
+
+/// Failed search: text on the panel colour, only the icon in the error colour, plus a tap to
+/// apply a corrected operator when the query looks mistyped.
+private struct SearchErrorCard: View {
+    let message: String
+    let hint: OperatorHint.Suggestion?
+    let onApply: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(Color.nmError)
+                .accessibilityHidden(true)
+            Text("Search failed")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.nmText)
+            Text(message)
+                .font(.system(size: 14))
+                .foregroundStyle(Color.nmText)
+                .multilineTextAlignment(.center)
+            if let hint {
+                Button { onApply(hint.query) } label: {
+                    Text("Did you mean \(hint.word)?")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(minWidth: 140, minHeight: 44)
+                }
+                .buttonStyle(NMPillButtonStyle(prominent: true))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(18)
+        .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.nmLine, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// "Offline" notice for saved results, in the warning colours, with a 44pt Retry.
+private struct SearchOfflineBanner: View {
+    let text: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wifi.slash").font(.system(size: 12, weight: .semibold))
+            Text(text).font(.system(size: 13)).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 4)
+            Button(action: onRetry) {
+                Text("Retry")
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(Color.nmWarn)
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .background(Color.nmWarnSoft, in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
     }
 }

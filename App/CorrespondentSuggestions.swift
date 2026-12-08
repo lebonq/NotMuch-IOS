@@ -212,16 +212,16 @@ struct CorrespondentRows: View {
 
     private func line(_ row: CorrespondentSuggestions.Row) -> some View {
         Button { onPick(row) } label: {
-            HStack(spacing: 10) {
-                CorrespondentAvatar(row: row)
-                VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                CorrespondentAvatar(row: row, size: 36)
+                VStack(alignment: .leading, spacing: 1) {
                     Text(row.title)
-                        .font(.system(size: 15))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Color.nmText)
                         .lineLimit(1)
                     if let subtitle = row.subtitle {
                         Text(subtitle)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(Color.nmMuted)
                             .lineLimit(1)
                     }
@@ -234,7 +234,7 @@ struct CorrespondentRows: View {
                         .lineLimit(1)
                 }
             }
-            .frame(height: 38)
+            .frame(minHeight: 56)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
