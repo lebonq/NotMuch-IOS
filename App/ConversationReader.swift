@@ -513,7 +513,7 @@ private struct ReaderCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(sender).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.nmText).lineLimit(1)
-                    if !message.summary.sender.isEmpty, message.summary.sender != sender {
+                    if preferences.senderAddress, !message.summary.sender.isEmpty, message.summary.sender != sender {
                         Text(message.summary.sender)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(Color.nmMuted).lineLimit(1)

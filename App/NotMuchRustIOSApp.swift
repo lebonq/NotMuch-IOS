@@ -5,10 +5,12 @@ struct NotMuchRustIOSApp: App {
     @UIApplicationDelegateAdaptor(MailAppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("mail-appearance") private var theme = "system"
+    @AppStorage(AccentChoice.storageKey) private var accent = AccentChoice.default.rawValue
 
     var body: some Scene {
         WindowGroup {
             InboxView()
+                .tint(AccentChoice(stored: accent).color)
                 .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
         }
         .onChange(of: scenePhase) { _, phase in
