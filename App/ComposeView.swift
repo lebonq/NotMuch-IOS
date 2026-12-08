@@ -2,6 +2,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ComposeView: View {
+    private enum Tab: String, CaseIterable {
+        case write = "Write", preview = "Preview"
+    }
+
     private enum Recipient: String {
         case to = "To", cc = "Cc", bcc = "Bcc"
 
@@ -37,6 +41,16 @@ struct ComposeView: View {
     @State private var showCcBcc = false
     @State private var showQuoted = false
     @State private var savedAt: Date?
+    @State private var prefs = CompositionPreferences()
+    @State private var check: SendCheck?
+    @State private var pendingFix: PreflightFix?
+    @FocusState private var subjectFocused: Bool
+    @State private var tab: Tab = .write
+    @State private var preview: DraftPreview?
+    @State private var previewLoading = false
+    @State private var previewError: String?
+    /// End of the undo-send window after a send, from the server's `undo_send_seconds`.
+    @State private var undoDeadline: Date?
 
     private var screenTitle: String {
         let mode = target.mode.lowercased()
@@ -48,6 +62,15 @@ struct ComposeView: View {
     private var savedLabel: String? {
         guard let savedAt else { return nil }
         return "Saved " + savedAt.formatted(date: .omitted, time: .shortened)
+    }
+
+    private var sendReason: String? {
+        guard let draft else { return nil }
+        let fields = draft.fields
+        return SendGate.reason(
+            busy: busy, hasConflict: conflict != nil, editable: draft.editable, status: draft.status,
+            recipients: [fields.to, fields.cc, fields.bcc].joined(separator: " ")
+        )
     }
 
     var body: some View {
@@ -63,17 +86,7 @@ struct ComposeView: View {
                             .padding(.horizontal, 12).padding(.vertical, 6)
                     }
                     if let conflict { conflictSection(conflict) }
-                    if let draft, draft.cancellable {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Button("Undo send", systemImage: "arrow.uturn.backward", role: .destructive) {
-                                Task { await undoSend() }
-                            }
-                            .disabled(busy)
-                            Text("The server waits briefly before sending. Undo returns the message to your drafts.")
-                                .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                    }
+                    if let draft, draft.cancellable { undoBanner() }
                     if let draft {
                         editor(draft)
                     } else if busy {
@@ -104,10 +117,19 @@ struct ComposeView: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") { Task { await review() } }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityLabel("Review & Send")
-                        .disabled(busy || conflict != nil || draft?.editable != true)
+                    HStack(spacing: 8) {
+                        if let sendReason {
+                            Text(sendReason)
+                                .font(.system(size: 11)).foregroundStyle(Color.nmMuted)
+                                .lineLimit(2).multilineTextAlignment(.trailing)
+                                .frame(maxWidth: 110, alignment: .trailing)
+                                .accessibilityIdentifier("compose-send-reason")
+                        }
+                        Button("Send") { Task { await review() } }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityLabel("Review & Send")
+                            .disabled(busy || draft == nil || sendReason != nil)
+                    }
                 }
             }
             .confirmationDialog("Send this message?", isPresented: $showReview, titleVisibility: .visible) {
@@ -118,6 +140,18 @@ struct ComposeView: View {
                     Text(([ready.identity?.email, draft?.fields.to].compactMap { $0 }
                         + ready.questions.map(\.message)).joined(separator: "\n"))
                 }
+            }
+            .sheet(item: $check, onDismiss: runPendingFix) { item in
+                SendCheckSheet(
+                    check: item,
+                    onBack: { check = nil },
+                    onFix: { fix in pendingFix = fix; check = nil },
+                    onSend: {
+                        ready = item.preflight
+                        check = nil
+                        Task { await send() }
+                    }
+                )
             }
             .confirmationDialog("Discard this draft?", isPresented: $discard, titleVisibility: .visible) {
                 Button("Discard Draft", role: .destructive) {
@@ -144,10 +178,22 @@ struct ComposeView: View {
                 guard activeRecipient != nil, contacts == nil else { return }
                 await loadContacts()
             }
+            .task(id: prefs.autosaveSeconds) {
+                guard let interval = AutosavePolicy.interval(prefs.autosaveSeconds) else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: interval)
+                    guard !Task.isCancelled else { return }
+                    await autosave()
+                }
+            }
+            .onChange(of: tab) { _, newValue in
+                if newValue == .preview { Task { await loadPreview() } } else { preview = nil; previewError = nil }
+            }
             .task {
                 do {
                     let preferences: MailPreferences = try await server.get(["preferences"])
                     content = preferences.composition
+                    prefs = CompositionPreferences(preferences.composition)
                 } catch {
                     if !Task.isCancelled {
                         if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
@@ -189,6 +235,10 @@ struct ComposeView: View {
     @ViewBuilder private func editor(_ draft: Draft) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             headerRow("From", boxed: false) {
+                if let name = draft.fields.account {
+                    Circle().fill(MailStyle.accountColor(name)).frame(width: 9, height: 9)
+                        .padding(.trailing, 6).accessibilityHidden(true)
+                }
                 Picker("From account", selection: field(\.account, fallback: nil)) {
                     Text("Choose an account").tag(nil as String?)
                     ForEach(accounts) { account in
@@ -213,8 +263,14 @@ struct ComposeView: View {
             headerRow("Subject") {
                 TextField("Subject", text: field(\.subject, fallback: ""))
                     .font(.system(size: 16, weight: .medium))
+                    .focused($subjectFocused)
             }
-            bodyEditor(draft)
+            Picker("Editor", selection: $tab) {
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12).padding(.top, 8)
+            if tab == .preview { previewPane } else { bodyEditor(draft) }
             if !draft.attachments.isEmpty { attachmentChips(draft) }
             HStack {
                 Button { Task { await perform { _ = try await save() } } } label: {
@@ -288,6 +344,49 @@ struct ComposeView: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 6)
+    }
+
+    @ViewBuilder private var previewPane: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if previewLoading {
+                ProgressView("Rendering preview").padding(.vertical, 12)
+            } else if let previewError {
+                Text(previewError).font(.system(size: 14)).foregroundStyle(Color.nmError)
+                Button("Try again") { Task { await loadPreview() } }
+            } else if let preview {
+                Text(preview.text.isEmpty ? "Nothing to preview yet." : preview.text)
+                    .font(.system(size: 15))
+                    .foregroundStyle(preview.text.isEmpty ? Color.nmMuted : Color.nmText)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: 200, alignment: .topLeading)
+            }
+        }
+        .padding(.horizontal, 12).padding(.top, 8)
+        .accessibilityIdentifier("compose-preview")
+    }
+
+    private func undoBanner() -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let left = undoDeadline.map { UndoWindow.remaining(until: $0) }
+                Button(left.map { "Undo send (\($0) s)" } ?? "Undo send",
+                       systemImage: "arrow.uturn.backward", role: .destructive) {
+                    Task { await undoSend() }
+                }
+                .disabled(busy)
+            }
+            Text("The server waits briefly before sending. Undo returns the message to your drafts.")
+                .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .task(id: undoDeadline) {
+            guard let deadline = undoDeadline else { return }
+            try? await Task.sleep(for: .seconds(max(deadline.timeIntervalSinceNow, 0) + 0.5))
+            guard !Task.isCancelled else { return }
+            undoDeadline = nil
+            await refreshStatus()
+        }
     }
 
     private func attachmentChips(_ draft: Draft) -> some View {
@@ -490,6 +589,50 @@ struct ComposeView: View {
             let prepared = try await server.prepare(target)
             setDraft(prepared.draft)
             notice = prepared.warning
+            if target.draftID == nil, ReplyBody.isReply(target.mode) {
+                // Settings > Composing > Reply below: writing space after the quote.
+                if let loaded: MailPreferences = try? await server.get(["preferences"]) {
+                    content = loaded.composition
+                    prefs = CompositionPreferences(loaded.composition)
+                }
+                let arranged = ReplyBody.arrange(prepared.draft.fields.body, below: prefs.replyBelow)
+                if arranged.below {
+                    self.draft?.fields.body = arranged.body
+                    showQuoted = true
+                }
+            }
+        }
+    }
+
+    @MainActor private func autosave() async {
+        guard let draft, draft.editable, conflict == nil, !busy, check == nil, !showReview,
+              draft.fields != savedFields else { return }
+        await perform { _ = try await save() }
+    }
+
+    @MainActor private func loadPreview() async {
+        previewLoading = true
+        previewError = nil
+        preview = nil
+        defer { previewLoading = false }
+        await perform {
+            do {
+                guard let draft = try await save() else { return }
+                preview = try await server.preview(draft)
+            } catch {
+                previewError = error.localizedDescription
+                throw error
+            }
+        }
+    }
+
+    private func runPendingFix() {
+        guard let fix = pendingFix else { return }
+        pendingFix = nil
+        tab = .write
+        switch fix {
+        case .addSubject: subjectFocused = true
+        case .addAttachment: importFile = true
         }
     }
 
@@ -521,10 +664,13 @@ struct ComposeView: View {
         await perform {
             guard let draft = try await save() else { return }
             let checked = try await server.preflight(draft)
-            let blocked = checked.questions.filter { $0.blocking ?? !$0.confirmation }
-            guard blocked.isEmpty else { throw MailError(blocked.map(\.message).joined(separator: "\n")) }
-            ready = checked
-            showReview = true
+            let assessment = PreflightAssessment.assess(checked.questions)
+            if case .clear = assessment {
+                ready = checked
+                showReview = true
+            } else {
+                check = SendCheck(assessment: assessment, preflight: checked)
+            }
         }
     }
 
@@ -534,6 +680,11 @@ struct ComposeView: View {
                 throw MailError("The draft changed. Review it again before sending.")
             }
             let submitted = try await server.sendDraft(draft, preflight: ready)
+            // The server holds the message for `undo_send_seconds`; the banner mirrors that window.
+            let latest: MailPreferences? = try? await server.get(["preferences"])
+            let seconds = latest.map { CompositionPreferences($0.composition).undoSendSeconds } ?? prefs.undoSendSeconds
+            let window = UndoWindow.bannerSeconds(setting: seconds, cancellable: submitted.cancellable)
+            undoDeadline = window > 0 ? Date().addingTimeInterval(Double(window)) : nil
             setDraft(submitted)
             self.ready = nil
             notice = submitted.error ?? "Delivery status: \(submitted.status)."
@@ -553,6 +704,7 @@ struct ComposeView: View {
     @MainActor private func undoSend() async {
         await perform {
             guard let draft, draft.cancellable else { return }
+            undoDeadline = nil
             setDraft(try await server.cancelQueued(draft))
             notice = "Sending cancelled. The message is back in your drafts."
         }
