@@ -70,6 +70,7 @@ struct SearchView: View {
     let onSessionExpired: (MailError) -> Void
     var readerPreferences = ReaderPreferences()
     var knownLabels: [String] = []
+    var hiddenTags: Set<String> = []
 
     @State private var query = ""
     @State private var results: PagedResults?
@@ -511,7 +512,8 @@ struct SearchView: View {
                 unread: row.unread,
                 thread: count > 1 ? "\(count)" : nil,
                 labels: message.tags,
-                tagColors: tagColors
+                tagColors: tagColors,
+                hiddenTags: hiddenTags
             )
         }
         .buttonStyle(.plain)
@@ -563,6 +565,7 @@ struct SearchView: View {
     @MainActor private func run(_ text: String) async {
         let requested = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !requested.isEmpty else { return }
+        UserDefaults.standard.set(requested, forKey: ListStart.lastSearchKey)
         generation += 1
         let mine = generation
         loading = true

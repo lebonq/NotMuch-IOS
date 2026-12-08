@@ -19,6 +19,14 @@ struct MailboxView: View {
     @State private var mailboxes: [Mailbox] = []
     @State private var folders: [Mailbox] = []
     @State private var tagColors: [String: String] = [:]
+    @State private var hiddenTags: Set<String> = []
+    @AppStorage(ListStart.defaultsKey) private var listStart = "inbox"
+    @AppStorage(ListStart.lastSearchKey) private var lastSearchQuery = ""
+    /// The configured start list is opened once, from the first catalog.
+    @State private var startApplied = false
+    /// The row the select-mode drag began on decides whether the drag adds or removes rows.
+    @State private var dragAdds: Bool?
+    @State private var rowFrames: [String: CGRect] = [:]
     @State private var readerPreferences = ReaderPreferences()
     @State private var rows: [MailboxRow] = []
     @State private var pages: PagedResults?
@@ -94,7 +102,8 @@ struct MailboxView: View {
                 .tag(MailTab.mail)
             SearchView(
                 server: server, tagColors: tagColors, onSessionExpired: onSessionExpired,
-                readerPreferences: readerPreferences, knownLabels: knownLabels
+                readerPreferences: readerPreferences, knownLabels: knownLabels,
+                hiddenTags: hiddenTags
             )
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
                 .tag(MailTab.search)
@@ -129,6 +138,7 @@ struct MailboxView: View {
         .task {
             journal.bind(origin: server.origin)
             await loadCatalog()
+            applyListStart()
             OfflineSync.shared.configure(
                 server: server, pageSize: min(50, capabilities?.limits.searchPageSize ?? 50),
                 onSessionExpired: onSessionExpired
@@ -217,7 +227,7 @@ struct MailboxView: View {
                 .onTapGesture { showDrawer = false }
             MailDrawer(
                 accounts: accounts, mailboxes: mailboxes, folders: folders,
-                selectedAccount: scope.account, currentQuery: scope.query,
+                selectedAccount: scope.account, currentQuery: scope.query, tagColors: tagColors,
                 canCompose: canCompose, reviewCount: uncertainCount, syncText: syncText,
                 onSelectAccount: { scope.account = $0 },
                 onChoose: { choose($0) },
@@ -357,6 +367,8 @@ struct MailboxView: View {
             }
         }
         .listStyle(.plain)
+        .coordinateSpace(name: "mailRows")
+        .onPreferenceChange(RowFramesKey.self) { rowFrames = $0 }
         .listSectionSpacing(.compact)
         .environment(\.defaultMinListHeaderHeight, 0)
         .environment(\.defaultMinListRowHeight, 1)
@@ -504,11 +516,27 @@ struct MailboxView: View {
         }
     }
 
+    /// Dragging from a checkbox down or up the list adds (or, when it began on a selected row,
+    /// removes) every row it crosses. Only the checkbox starts it, so the list still scrolls.
+    private func selectionDrag(startingAt start: String) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("mailRows"))
+            .onChanged { value in
+                if dragAdds == nil { dragAdds = !selection.contains(start) }
+                guard let adds = dragAdds else { return }
+                let y = value.location.y
+                guard let hit = rowFrames.first(where: { $0.value.minY <= y && y <= $0.value.maxY })?.key else { return }
+                if adds { selection.insert(hit) } else { selection.remove(hit) }
+            }
+            .onEnded { _ in dragAdds = nil }
+    }
+
     private var selectedIDs: [String] { rows.map(\.id).filter { selection.contains($0) } }
 
     private var selectionMenu: some View {
         Menu("\(selection.count) selected", systemImage: "checkmark.circle") {
             Button("Select loaded messages") { selection = Set(rows.map(\.id)) }
+            Button("Select unread", systemImage: "envelope.badge") { selection = RowSelection.unread(shownRows) }
+            Button("Select read", systemImage: "envelope.open") { selection = RowSelection.read(shownRows) }
             Section {
                 ForEach(MailAction.allCases, id: \.self) { action in
                     Button(action.title, systemImage: action.symbol) {
@@ -619,6 +647,16 @@ struct MailboxView: View {
         else { mutationError = failure.localizedDescription }
     }
 
+    /// Opens the list chosen in settings, once, unless the user already picked another one.
+    @MainActor private func applyListStart() {
+        guard !startApplied else { return }
+        startApplied = true
+        let wanted = ListStart.parse(listStart).query(lastSearch: lastSearchQuery, folders: folders)
+        guard wanted != scope.query, scope.query == ListStart.inboxQuery, searchText == scope.query else { return }
+        searchText = wanted
+        scope.query = wanted
+    }
+
     private func choose(_ box: Mailbox) {
         searchText = box.query
         scope.query = box.query
@@ -635,7 +673,9 @@ struct MailboxView: View {
             unread: row.unread,
             thread: count > 1 ? "\(count)" : nil,
             labels: message.tags,
-            tagColors: tagColors
+            tagColors: tagColors,
+            hiddenTags: hiddenTags,
+            viewingTag: TagChips.exactTag(inQuery: scope.query)
         )
         if selecting {
             Button {
@@ -645,9 +685,16 @@ struct MailboxView: View {
                     Image(systemName: selection.contains(row.id) ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
                         .foregroundStyle(selection.contains(row.id) ? Color.accentColor : Color.secondary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 36, height: 44)
+                        .contentShape(Rectangle())
+                        .highPriorityGesture(selectionDrag(startingAt: row.id))
                     card
                 }
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: RowFramesKey.self, value: [row.id: proxy.frame(in: .named("mailRows"))]
+                    )
+                })
             }
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets())
@@ -760,12 +807,14 @@ struct MailboxView: View {
             journal.setFeatures(available.features)
             async let accountList: [AccountSummary] = server.get(["accounts"])
             async let mailboxList: [Mailbox] = server.get(["mailboxes"])
-            async let colors = server.tagColors()
+            async let tagPrefs = server.tagPreferences()
             async let preferenceDocument: MailPreferences = server.get(["preferences"])
             async let labelList: [String] = server.get(["tags"])
-            let (newAccounts, newMailboxes, newColors, newPreferences, newLabels) = try await (
-                accountList, mailboxList, colors, preferenceDocument, labelList
+            let (newAccounts, newMailboxes, newTagPreferences, newPreferences, newLabels) = try await (
+                accountList, mailboxList, tagPrefs, preferenceDocument, labelList
             )
+            let newColors = newTagPreferences.colors
+            hiddenTags = newTagPreferences.hidden
             knownLabels = LabelCatalog.merge(newLabels)
             accounts = newAccounts
             mailboxes = newMailboxes
@@ -973,4 +1022,12 @@ struct MailboxView: View {
 private struct MoveTarget: Identifiable {
     let id: String
     let subject: String
+}
+
+/// Frames of the rows shown in select mode, for drag-to-extend selection.
+private struct RowFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
 }
