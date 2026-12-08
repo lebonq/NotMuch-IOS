@@ -212,7 +212,11 @@ final class ScreenshotTests: XCTestCase {
                 to.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
             }
             if app.keyboards.firstMatch.waitForExistence(timeout: 5) {
-                to.typeText(", stu")
+                // The comma turns the address into a chip and empties the field; let SwiftUI
+                // apply that before typing on, or the next letters land on the old text.
+                to.typeText(",")
+                Thread.sleep(forTimeInterval: 1)
+                to.typeText(" stu")
                 let suggestion = button(containing: "studio@example.test", in: app)
                 capture("\(theme)-composeToSuggestions", when: suggestion)
                 tap(suggestion)
