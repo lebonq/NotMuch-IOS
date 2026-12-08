@@ -537,3 +537,30 @@ struct MessageDetailsView: View {
         }
     }
 }
+
+/// The one-line recipient summary under a message header: "to you, Camille +1".
+enum RecipientSummary {
+    /// The bare lowercase address of "Name <a@b>" or "a@b".
+    static func bareAddress(_ recipient: String) -> String {
+        let trimmed = recipient.trimmingCharacters(in: .whitespaces)
+        if let open = trimmed.firstIndex(of: "<"), let close = trimmed.lastIndex(of: ">"), open < close {
+            return trimmed[trimmed.index(after: open)..<close].trimmingCharacters(in: .whitespaces).lowercased()
+        }
+        return trimmed.lowercased()
+    }
+
+    /// Names the reader's own identities as "you" (listed first), then up to `limit - 1` other
+    /// names, and counts the rest as "+N". `me` holds lowercase addresses.
+    static func text(to: [String], cc: [String], me: Set<String>, limit: Int = 2) -> String {
+        let all = to + cc
+        guard !all.isEmpty else { return "" }
+        let mine = all.contains { me.contains(bareAddress($0)) }
+        let others = all.filter { !me.contains(bareAddress($0)) }.map(MailStyle.displayName)
+        var names: [String] = mine ? ["you"] : []
+        names += others.prefix(max(limit - names.count, 0))
+        let rest = all.count - (mine ? all.filter { me.contains(bareAddress($0)) }.count : 0) - (names.count - (mine ? 1 : 0))
+        var line = "to " + names.joined(separator: ", ")
+        if rest > 0 { line += " +\(rest)" }
+        return line
+    }
+}
