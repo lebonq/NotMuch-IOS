@@ -21,6 +21,10 @@ struct ConversationReader: View {
     var total: Int?
     /// Opens another message (an earlier one from the sender) in this reader.
     var onOpenMessage: ((MailSummary) -> Void)?
+    /// Account scope of the mailbox, used for quick-reply drafts like the composer's Reply.
+    var account: String?
+    /// Opens a saved reply draft (quick reply expanded into the full composer).
+    var onOpenDraft: ((String) -> Void)?
 
     /// The conversation as loaded; `conversation` adds changes still waiting for the server.
     @State private var loadedConversation: MailConversation?
@@ -115,7 +119,17 @@ struct ConversationReader: View {
             if finding {
                 FindBar(find: find) { finding = false; find.reset() }
             } else if let target = targetMessage, !conversationIsOffline || journal.available {
-                actionBar(target)
+                VStack(spacing: 0) {
+                    if let onCompose, let onOpenDraft {
+                        QuickReplyBar(
+                            server: server, message: lastMessage ?? target, account: account,
+                            offline: conversationIsOffline, onSessionExpired: onSessionExpired,
+                            onOpenDraft: onOpenDraft, onCompose: onCompose
+                        )
+                        .id((lastMessage ?? target).id)
+                    }
+                    actionBar(target)
+                }
             }
         }
         .sheet(isPresented: $showDetails) {
@@ -197,6 +211,9 @@ struct ConversationReader: View {
     }
 
     /// The message the bottom bar acts on: the opened one, else the newest.
+    /// The message a quick reply answers: the last one of the conversation.
+    private var lastMessage: OpenedMail? { conversation?.messages.last }
+
     private var targetMessage: OpenedMail? {
         guard let conversation else { return nil }
         if let match = conversation.messages.first(where: { $0.id == selected.id }) { return match }

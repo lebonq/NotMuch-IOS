@@ -417,7 +417,9 @@ struct MailboxView: View {
                 },
                 position: rows.firstIndex(where: { $0.id == message.id }).map { $0 + 1 },
                 total: rows.count,
-                onOpenMessage: { openedMessage = $0 }
+                onOpenMessage: { openedMessage = $0 },
+                account: scope.account,
+                onOpenDraft: canCompose ? { id in composer = ComposeTarget(mode: "reopen", draftID: id) } : nil
             )
             .id(message.id)
         }

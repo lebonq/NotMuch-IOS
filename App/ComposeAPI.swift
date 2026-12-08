@@ -101,6 +101,13 @@ struct Preflight: Decodable {
     let questions: [Question]
 }
 
+/// `GET /drafts/{id}/preview`: the draft as the recipient's client will render it.
+struct DraftPreview: Decodable {
+    let version: UInt64
+    let text: String
+    let html: String?
+}
+
 struct OutboxItem: Decodable, Identifiable {
     let id: String
     let to: String
@@ -221,6 +228,14 @@ extension MailServer {
         let result = try Self.decode(Preflight.self, from: data)
         guard result.version == draft.fields.version else {
             throw MailError("The draft changed. Reopen and review it before sending.")
+        }
+        return result
+    }
+
+    func preview(_ draft: Draft) async throws -> DraftPreview {
+        let result: DraftPreview = try await get(["drafts", draft.id, "preview"])
+        guard result.version == draft.fields.version else {
+            throw MailError("The draft changed. Open the preview again.")
         }
         return result
     }
