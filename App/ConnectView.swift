@@ -85,7 +85,7 @@ struct ConnectView: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Connect to your mail server")
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 30, weight: .bold))
                     .foregroundStyle(Color.nmText)
                 Text("Pair this phone with your NotMuch server over Tailscale.")
                     .font(.system(size: 13))
@@ -96,13 +96,13 @@ struct ConnectView: View {
             } label: {
                 Label("Scan pairing QR code", systemImage: "qrcode.viewfinder")
                     .font(.system(size: 15, weight: .semibold))
-                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .frame(maxWidth: .infinity, minHeight: 52)
                     .foregroundStyle(Color.nmBackground)
                     .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 10))
             }
             HStack(spacing: 10) {
                 Rectangle().fill(Color.nmLine).frame(height: 1)
-                Text("OR ENTER IT").font(.system(size: 11, weight: .semibold)).tracking(0.6)
+                Text("or enter manually").font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color.nmFaint)
                 Rectangle().fill(Color.nmLine).frame(height: 1)
             }
@@ -110,7 +110,7 @@ struct ConnectView: View {
                 SectionHeader("Server address")
                 TextField("https://mail.example.com", text: $address)
                     .accessibilityLabel("Server address")
-                    .font(.system(size: 13, design: .monospaced))
+                    .font(.system(size: 16))
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -121,7 +121,8 @@ struct ConnectView: View {
                 SectionHeader("Pairing code")
                 TextField("XXXX-XXXX", text: $code)
                     .accessibilityLabel("Pairing code")
-                    .font(.system(size: 18, weight: .medium, design: .monospaced))
+                    .font(.system(size: 24, weight: .medium, design: .monospaced))
+                    .multilineTextAlignment(.center)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     .modifier(FieldBox())
@@ -141,21 +142,17 @@ struct ConnectView: View {
                 }
                 .font(.system(size: 15, weight: .semibold))
                 .frame(maxWidth: .infinity, minHeight: 48)
-                .foregroundStyle(Color.nmBackground)
-                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 10))
-                .opacity(canConnect ? 1 : 0.5)
+                .foregroundStyle(canConnect ? Color.nmBackground : Color.nmMuted)
+                .background(canConnect ? Color.accentColor : Color.nmRaised, in: RoundedRectangle(cornerRadius: 10))
             }
             .accessibilityLabel("Pair and show mail")
             .disabled(!canConnect || busy)
             VStack(alignment: .leading, spacing: 6) {
-                (Text("On your computer: ") + Text("Settings › Server › Pair a phone")
-                    .font(.system(size: 12, design: .monospaced)).foregroundColor(Color.nmText))
-                Text("Use the same Tailscale login as the code. Valid 10 minutes, single use.")
-                    .foregroundStyle(Color.nmMuted)
+                Text("Open Settings \u{203A} Server \u{203A} Pair a phone on your computer. Use the same Tailscale login. The code is valid for 10 minutes and works once.")
             }
-            .font(.system(size: 12))
+            .font(.system(size: 15))
             .foregroundStyle(Color.nmSecondary)
-            .padding(12)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine))
@@ -324,6 +321,6 @@ struct ConnectView: View {
 
 private struct FieldBox: ViewModifier {
     func body(content: Content) -> some View {
-        content.nmField().frame(minHeight: 44)
+        content.nmField().frame(minHeight: 52)
     }
 }
