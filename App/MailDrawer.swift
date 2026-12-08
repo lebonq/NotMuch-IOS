@@ -7,6 +7,8 @@ struct MailDrawer: View {
     let folders: [Mailbox]
     let selectedAccount: String?
     let currentQuery: String
+    /// Unread messages by mailbox query; rows without an entry show no number.
+    var counts: [String: Int] = [:]
     var tagColors: [String: String] = [:]
     let canCompose: Bool
     let reviewCount: Int
@@ -54,6 +56,7 @@ struct MailDrawer: View {
                         }
                     }
                     if canCompose {
+                        SectionHeader("Outgoing")
                         outboxRow
                     }
                     SectionHeader("Tools")
@@ -104,15 +107,14 @@ struct MailDrawer: View {
                         .accessibilityHidden(true)
                 }
                 Spacer()
-                if selectedAccount == value {
-                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                }
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
+            .nmSelectedPill(selectedAccount == value)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selectedAccount == value ? .isSelected : [])
     }
 
     /// Smart folders that are exactly one `tag:X` get that tag's colour as a dot.
@@ -136,13 +138,20 @@ struct MailDrawer: View {
                 if let dot = folderDot(box, enabled: dots) {
                     Circle().fill(dot).frame(width: 9, height: 9).accessibilityHidden(true)
                 }
+                if let unread = counts[box.query], unread > 0 {
+                    Text("\(unread)")
+                        .font(.system(size: 13, weight: selected ? .semibold : .regular).monospacedDigit())
+                        .foregroundStyle(selected ? Color.accentColor : Color.nmMuted)
+                        .accessibilityLabel("\(unread) unread")
+                }
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 40)
-            .background(selected ? Color.nmAccentSoft : Color.clear)
+            .frame(minHeight: 44)
+            .nmSelectedPill(selected)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var outboxRow: some View {
@@ -166,7 +175,7 @@ struct MailDrawer: View {
                 }
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -185,7 +194,7 @@ struct MailDrawer: View {
                 Spacer()
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

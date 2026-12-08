@@ -68,10 +68,11 @@ struct OfflineBanner: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(Color.accentColor)
+            .frame(minWidth: 44, minHeight: 44)
         }
         .foregroundStyle(Color.nmSecondary)
         .padding(.horizontal, 12)
-        .frame(height: 32)
+        .frame(minHeight: 44)
         .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
         .accessibilityElement(children: .combine)

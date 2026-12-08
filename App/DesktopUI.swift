@@ -68,11 +68,7 @@ struct MailRow: View {
 
     var body: some View {
         let userLabels = TagChips.visible(labels, hidden: hiddenTags, viewing: viewingTag)
-        HStack(alignment: .top, spacing: 8) {
-            Circle()
-                .fill(unread ? Color.accentColor : Color.clear)
-                .frame(width: 8, height: 8)
-                .padding(.top, 5)
+        HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(sender)
@@ -80,8 +76,8 @@ struct MailRow: View {
                         .lineLimit(1)
                     Spacer()
                     Text(date)
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(unread ? Color.nmText : Color.nmMuted)
+                        .font(.system(size: 12, weight: unread ? .bold : .regular).monospacedDigit())
+                        .foregroundStyle(unread ? Color.accentColor : Color.nmMuted)
                 }
                 HStack {
                     Text(subject)
@@ -153,11 +149,14 @@ struct DecisionBanner: View {
             Spacer(minLength: 4)
             Button(action: onTap) {
                 Text("\(action) \u{203A}").font(.system(size: 13, weight: .semibold))
+                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
         .foregroundStyle(Color.nmWarn)
         .padding(.horizontal, 14)
-        .frame(height: 34)
+        .frame(minHeight: 44)
         .background(Color.nmWarnSoft)
     }
 }

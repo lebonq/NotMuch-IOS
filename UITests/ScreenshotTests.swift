@@ -5,7 +5,7 @@ import XCTest
 /// Attachments are named `<theme>-<screen>` like the PWA captures, for side-by-side review.
 final class ScreenshotTests: XCTestCase {
     private enum Screen: String, CaseIterable {
-        case inbox, mailboxes, reader, labels, compose, outbox, settings
+        case inbox, inboxUnread, mailboxes, reader, labels, compose, outbox, settings
         case details, move, labelManager, labelFilter, smartFolders, contacts, accounts, movesReview
         case search, labelPicker, offline, connect, newsletter, attachments
         case searchFromPrefix, searchEmpty, searchError, searchOffline, composeReply, composeDialogs
@@ -21,6 +21,7 @@ final class ScreenshotTests: XCTestCase {
 
     // One test per screen, so a failed navigation step never hides the other screens.
     func testInbox() throws { try captureBothThemes(.inbox) }
+    func testInboxUnread() throws { try captureBothThemes(.inboxUnread) }
     func testMailboxes() throws { try captureBothThemes(.mailboxes) }
     func testReader() throws { try captureBothThemes(.reader) }
     func testLabels() throws { try captureBothThemes(.labels) }
@@ -92,6 +93,11 @@ final class ScreenshotTests: XCTestCase {
         switch screen {
         case .inbox:
             break
+        case .inboxUnread:
+            let chip = app.buttons["Unread"]
+            XCTAssertTrue(chip.waitForExistence(timeout: 5), "Unread chip missing")
+            chip.tap()
+            Thread.sleep(forTimeInterval: 1)
         case .mailboxes:
             app.buttons["Mailboxes and accounts"].tap()
             XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
