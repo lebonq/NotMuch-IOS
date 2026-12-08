@@ -1,8 +1,8 @@
 import Foundation
 
 struct RecipientInput {
-    struct Match {
-        enum Kind { case contact, group, history }
+    struct Match: Equatable {
+        enum Kind: Equatable { case contact, group, history }
 
         let name: String
         let address: String
