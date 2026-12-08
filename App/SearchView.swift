@@ -71,6 +71,7 @@ struct SearchView: View {
     var readerPreferences = ReaderPreferences()
     var knownLabels: [String] = []
 
+    @ObservedObject private var router = SearchRouter.shared
     @State private var query = ""
     @State private var results: PagedResults?
     @State private var searchedQuery = ""
@@ -234,7 +235,8 @@ struct SearchView: View {
                     cached: offline ? savedConversations[message.threadId] : nil,
                     preferences: readerPreferences,
                     canWrite: canWrite && (!offline || journal.available), durable: durable,
-                    knownLabels: knownLabels
+                    knownLabels: knownLabels,
+                    onOpenMessage: { opened = $0 }
                 )
                 .id(message.id)
             }
@@ -245,7 +247,9 @@ struct SearchView: View {
             } message: {
                 Text(trimmedQuery)
             }
+            .onChange(of: router.pending) { _, _ in consumeRoutedQuery() }
             .task {
+                consumeRoutedQuery()
                 recent = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
                 await loadContext()
                 await loadLabels()
@@ -558,6 +562,15 @@ struct SearchView: View {
     @MainActor private func loadContacts() async {
         guard capabilities?.features.contains("contact_book") == true else { return }
         contactBook = try? await server.loadContactBook().book
+    }
+
+    /// Runs a query another screen asked for (for example "All from sender" in message details).
+    private func consumeRoutedQuery() {
+        guard let routed = router.pending else { return }
+        router.pending = nil
+        opened = nil
+        query = routed
+        Task { await run(routed) }
     }
 
     @MainActor private func run(_ text: String) async {
