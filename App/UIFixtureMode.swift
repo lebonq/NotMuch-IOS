@@ -60,7 +60,8 @@ final class UIFixtureProtocol: URLProtocol {
             body = Data(html.utf8)
         } else if let entry, let json = entry["json"] {
             headers["Content-Type"] = "application/json"
-            let answer = Self.metadataAnswer(for: request, fallback: json) ?? json
+            let answer = Self.metadataAnswer(for: request, fallback: json)
+                ?? Self.actionAnswer(for: request, fallback: json) ?? json
             body = (try? JSONSerialization.data(withJSONObject: answer, options: [.fragmentsAllowed])) ?? Data()
         } else {
             status = 404
@@ -92,6 +93,18 @@ final class UIFixtureProtocol: URLProtocol {
         }
         var result = fallback as? [String: Any] ?? [:]
         result["queries"] = queries
+        return result
+    }
+
+    /// `POST /actions/*` reports every requested id as updated and offers an undo token, so a
+    /// swipe in a screenshot test shows the result toast.
+    private static func actionAnswer(for request: URLRequest, fallback: Any) -> Any? {
+        guard request.httpMethod == "POST", request.url?.path.contains("/actions/") == true,
+              let data = requestBody(request),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ids = object["ids"] as? [String] else { return nil }
+        var result = fallback as? [String: Any] ?? [:]
+        result["updates"] = ids.map { ["id": $0, "errors": [String]()] as [String: Any] }
         return result
     }
 

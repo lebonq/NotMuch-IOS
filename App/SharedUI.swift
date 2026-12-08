@@ -291,3 +291,72 @@ struct TriStateCheckRow: View {
         .frame(width: 24, height: 24)
     }
 }
+
+// MARK: Toast
+
+/// Short result text for the toast shown after a mail change, from the request path.
+enum MutationToast {
+    static let fallback = "Change applied"
+
+    /// `["actions", "archive"]` reads "Archived"; `["tags"]` reads "Labels changed".
+    static func message(forPath path: [String]) -> String {
+        if path.first == "tags" { return "Labels changed" }
+        guard path.first == "actions", path.count > 1 else { return fallback }
+        switch path[1] {
+        case "archive": return "Archived"
+        case "trash": return "Moved to Trash"
+        case "junk": return "Marked as junk"
+        case "mark_read": return "Marked read"
+        case "mark_unread": return "Marked unread"
+        case "star": return "Starred"
+        case "unstar": return "Star removed"
+        default: return fallback
+        }
+    }
+}
+
+/// Floating glass card for the result of an action, in a fixed slot above the tab bar so it never
+/// moves the list. The undo style carries an Undo button (the caller dismisses it after a few
+/// seconds); the error style stays until its close button is tapped. VoiceOver announces it.
+struct NMToast: View {
+    let message: String
+    var isError = false
+    let onAction: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if isError {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.nmError)
+                    .padding(.leading, 14)
+                    .accessibilityHidden(true)
+            }
+            Text(message)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(isError ? Color.nmError : Color.nmText)
+                .lineLimit(3)
+                .padding(.leading, isError ? 4 : 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onAction) {
+                Group {
+                    if isError {
+                        Image(systemName: "xmark").font(.system(size: 14, weight: .bold))
+                    } else {
+                        Text("Undo").font(.system(size: 15, weight: .bold))
+                    }
+                }
+                .foregroundStyle(isError ? Color.nmMuted : Color.accentColor)
+                .frame(minWidth: 44, minHeight: 44)
+                .padding(.horizontal, isError ? 0 : 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isError ? "Dismiss" : "Undo")
+        }
+        .frame(minHeight: 48)
+        .glassSurface(in: RoundedRectangle(cornerRadius: 24))
+        .accessibilityElement(children: .contain)
+        .onAppear { UIAccessibility.post(notification: .announcement, argument: message) }
+    }
+}

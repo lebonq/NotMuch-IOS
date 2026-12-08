@@ -815,6 +815,12 @@
     ]
    }
   },
+  "POST /actions/*": {
+   "json": {
+    "updates": [],
+    "undo_token": "fixture-undo"
+   }
+  },
   "POST /tags/rename/preview": {
    "json": {
     "token": "fixture-rename-preview",

@@ -54,6 +54,7 @@ struct MailboxView: View {
     @State private var mutating = false
     @State private var mutationError: String?
     @State private var undoToken: String?
+    @State private var undoText = MutationToast.fallback
     @State private var labels: [String]?
     /// Every label the server listed, saved with the catalog so lists work offline.
     @State private var knownLabels: [String] = []
@@ -323,8 +324,52 @@ struct MailboxView: View {
         GlassActionButton(title: "Compose", systemImage: "square.and.pencil", size: 56) {
             composer = ComposeTarget(mode: "new", account: scope.account)
         }
-        .padding(.trailing, 20)
-        .padding(.bottom, 84)
+    }
+
+    private static let fabSize: CGFloat = 56
+    private static let floatingGap: CGFloat = 12
+
+    /// Distance from the screen's right edge to the compose button's right edge: the iOS 26 floating
+    /// tab bar is a centred capsule (about 91pt per tab), so the button lines up with its right end;
+    /// earlier systems have a full-width bar and a 16pt margin.
+    private func fabTrailingInset(width: CGFloat) -> CGFloat {
+        if #available(iOS 26, *) { return max(16, (width - 91 * 3) / 2) }
+        return 16
+    }
+
+    /// Compose button and result toast floating above the tab bar (the overlay already ends at the
+    /// bar's top edge), 12pt clear of it. The toast stops short of the button.
+    private var floatingLayer: some View {
+        GeometryReader { geo in
+            let showFAB = canCompose && !selecting
+            let inset = fabTrailingInset(width: geo.size.width)
+            ZStack(alignment: .bottomTrailing) {
+                if showFAB {
+                    composeButton.padding(.trailing, inset)
+                }
+                if let toast = activeToast {
+                    NMToast(message: toast.text, isError: toast.isError) { toast.action() }
+                        .padding(.leading, 16)
+                        .padding(.trailing, showFAB ? inset + Self.fabSize + Self.floatingGap : 16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, showFAB ? (Self.fabSize - 48) / 2 : 0)
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(.bottom, Self.floatingGap)
+        }
+    }
+
+    /// Mutation errors stay until dismissed; an undoable change shows for a few seconds.
+    private var activeToast: (text: String, isError: Bool, action: () -> Void)? {
+        if let mutationError {
+            return (mutationError, true, { self.mutationError = nil })
+        }
+        if let undoToken {
+            return (undoText, false, { Task { await undo(undoToken) } })
+        }
+        return nil
     }
 
     private var mailTab: some View {
@@ -346,11 +391,6 @@ struct MailboxView: View {
             if let error {
                 Text(error).foregroundStyle(.red)
                 Button("Retry") { Task { await load(reset: true) } }
-            }
-            if let mutationError { Text(mutationError).foregroundStyle(.red) }
-            if let undoToken {
-                Button("Undo last change") { Task { await undo(undoToken) } }
-                    .disabled(mutating)
             }
             // Offline, one banner or one empty state explains everything; no stacked errors.
             if let catalogError, !offline {
@@ -406,6 +446,15 @@ struct MailboxView: View {
                     .onAppear { Task { await load(reset: false) } }
             } else if rows.isEmpty && error == nil && loadedPage >= 0 && skipped == 0 {
                 ContentUnavailableView("No messages", systemImage: "tray")
+            }
+            if canCompose {
+                // Room under the last row for the floating compose button.
+                Color.clear
+                    .frame(height: Self.fabSize + Self.floatingGap)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .accessibilityHidden(true)
             }
         }
         .listStyle(.plain)
@@ -479,8 +528,13 @@ struct MailboxView: View {
                 .accessibilityHint("Shows sync and connection status")
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if canCompose, !selecting { composeButton }
+        .overlay { floatingLayer }
+        .animation(.easeOut(duration: 0.2), value: undoToken)
+        .task(id: undoToken) {
+            // The undo offer fades after a few seconds; a new change replaces it at once.
+            guard undoToken != nil else { return }
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { undoToken = nil }
         }
         .sheet(isPresented: $showSync) {
             SyncStatusSheet(
@@ -726,6 +780,7 @@ struct MailboxView: View {
         guard let revision else { return }
         mutating = true
         mutationError = nil
+        undoToken = nil
         defer { mutating = false }
         do {
             let input = MessageMutation(
@@ -734,6 +789,7 @@ struct MailboxView: View {
             )
             let result = try await server.mutate(path, body: MailServer.json(input), durable: durable)
             undoToken = result.undoToken
+            undoText = MutationToast.message(forPath: path)
             mutationError = result.issue(expected: ids)
             selecting = false
             selection = []

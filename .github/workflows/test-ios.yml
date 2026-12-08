@@ -59,7 +59,7 @@ jobs:
         run: |
           suite=NotMuchRustIOSUITests
           case "$SCREENS" in
-            features) screens=(Accounts Compose ComposeDialogs ComposeReply Contacts LabelFilter LabelManager LabelPicker Move Notifications Offline Reader Search SearchEmpty SearchError SearchFromPrefix SearchOffline Settings SmartFolders) ;;
+            features) screens=(Accounts Compose ComposeDialogs ComposeReply Contacts LabelFilter LabelManager LabelPicker Move Notifications Offline Reader Search SearchEmpty SearchError SearchFromPrefix SearchOffline Settings SmartFolders Toast) ;;
             keyboard) screens=(Compose LabelFilter LabelPicker Search SearchFromPrefix) ;;
             search) screens=(Search SearchEmpty SearchError SearchFromPrefix SearchOffline) ;;
             *) screens=() ;;

@@ -9,7 +9,7 @@ final class ScreenshotTests: XCTestCase {
         case details, move, labelManager, labelFilter, smartFolders, contacts, accounts, movesReview
         case search, labelPicker, offline, connect, newsletter, attachments
         case searchFromPrefix, searchEmpty, searchError, searchOffline, composeReply, composeDialogs
-        case notifications
+        case notifications, toast
 
         /// Search states whose fixture leaves the inbox empty or failing.
         var startsWithoutInbox: Bool { [.searchEmpty, .searchError, .searchOffline].contains(self) }
@@ -50,6 +50,7 @@ final class ScreenshotTests: XCTestCase {
     func testComposeReply() throws { try captureBothThemes(.composeReply) }
     func testComposeDialogs() throws { try captureBothThemes(.composeDialogs) }
     func testNotifications() throws { try captureBothThemes(.notifications) }
+    func testToast() throws { try captureBothThemes(.toast) }
 
     private func captureBothThemes(_ screen: Screen) throws {
         let fixtures = try fixtureText(for: screen)
@@ -95,6 +96,15 @@ final class ScreenshotTests: XCTestCase {
         switch screen {
         case .inbox:
             break
+        case .toast:
+            // Swipe right on a row: the full swipe archives it and offers Undo in a floating toast.
+            let target = row("Studio North", in: app)
+            XCTAssertTrue(target.waitForExistence(timeout: 10), "Row missing")
+            target.swipeRight(velocity: .fast)
+            // A partial swipe only reveals the Archive button: tap it.
+            let archive = app.buttons["Archive"]
+            if !app.buttons["Undo"].waitForExistence(timeout: 2), archive.exists { archive.tap() }
+            XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 10), "Undo toast did not show")
         case .inboxUnread:
             let chip = app.buttons["Unread"]
             XCTAssertTrue(chip.waitForExistence(timeout: 5), "Unread chip missing")
