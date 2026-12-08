@@ -426,12 +426,13 @@ final class ScreenshotTests: XCTestCase {
             return
         }
         if tap(app.buttons["Review & Send"]) {
-            capture("\(theme)-composeSendReview", when: app.buttons["Send"])
+            capture("\(theme)-composeSendReview", when: app.buttons["Send now"])
             dismissDialog(in: app)
         }
-        if tap(app.buttons["Discard draft"], scrolling: app) {
+        if tap(app.buttons["More"]), tap(app.buttons["Discard draft"]) {
             capture("\(theme)-composeDiscard", when: app.buttons["Discard Draft"])
-            dismissDialog(in: app)
+            let keep = app.buttons["Keep editing"]
+            if keep.waitForExistence(timeout: 2) { keep.tap() } else { dismissDialog(in: app) }
         }
         guard tap(app.buttons["Insert"], scrolling: app) else { return }
         capture("\(theme)-composeInsert", when: app.buttons["Meeting follow-up"])
