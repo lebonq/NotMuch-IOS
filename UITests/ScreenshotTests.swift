@@ -144,10 +144,10 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(rowButton.waitForExistence(timeout: 5), "Row not found")
             // The whole row is one button in selection mode; tapping its centre toggles the selection.
             rowButton.tap()
-            let selected = app.buttons["1 selected"]
-            XCTAssertTrue(selected.waitForExistence(timeout: 5), "Row was not selected")
-            selected.tap()
-            // "1 selected" is a menu: its items appear as buttons once it opens.
+            XCTAssertTrue(element("1 selected", in: app).waitForExistence(timeout: 5), "Row was not selected")
+            XCTAssertTrue(app.buttons["Done"].exists, "Done button missing while selecting")
+            app.buttons["Selection actions"].tap()
+            // The ellipsis menu lists the actions and Labels as buttons once it opens.
             let labelsItem = app.buttons["Labels"].firstMatch
             XCTAssertTrue(labelsItem.waitForExistence(timeout: 5), "Labels item missing from the selection menu")
             labelsItem.tap()

@@ -507,17 +507,30 @@ struct MailboxView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    showDrawer = true
-                } label: {
-                    Image(systemName: "line.3.horizontal")
+                if selecting {
+                    Button("Done") {
+                        selecting = false
+                        selection = []
+                    }
+                    .fontWeight(.semibold)
+                } else {
+                    Button {
+                        showDrawer = true
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                    }
+                    .accessibilityLabel("Mailboxes and accounts")
                 }
-                .accessibilityLabel("Mailboxes and accounts")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if selecting { selectionMenu } else { optionsMenu }
             }
             ToolbarItem(placement: .principal) {
+                if selecting {
+                    Text("\(selection.count) selected")
+                        .font(.headline)
+                        .frame(minHeight: 44)
+                } else {
                 Button { showSync = true } label: {
                     VStack(spacing: 0) {
                         Text(title).font(.headline)
@@ -529,6 +542,7 @@ struct MailboxView: View {
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("Shows sync and connection status")
+                }
             }
         }
         .overlay { floatingLayer }
@@ -748,7 +762,7 @@ struct MailboxView: View {
     private var selectedIDs: [String] { rows.map(\.id).filter { selection.contains($0) } }
 
     private var selectionMenu: some View {
-        Menu("\(selection.count) selected", systemImage: "checkmark.circle") {
+        Menu("Selection actions", systemImage: "ellipsis.circle") {
             Button("Select loaded messages") { selection = Set(rows.map(\.id)) }
             Button("Select unread", systemImage: "envelope.badge") { selection = RowSelection.unread(shownRows) }
             Button("Select read", systemImage: "envelope.open") { selection = RowSelection.read(shownRows) }
@@ -764,10 +778,6 @@ struct MailboxView: View {
                     openLabels(for: selectedIDs)
                 }
                 .disabled(selection.isEmpty || mutating)
-            }
-            Button("Done") {
-                selecting = false
-                selection = []
             }
         }
     }
