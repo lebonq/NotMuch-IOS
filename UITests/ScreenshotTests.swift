@@ -185,8 +185,8 @@ final class ScreenshotTests: XCTestCase {
             capture("\(theme)-draftsOutbox")
         case .compose:
             guard tap(app.buttons["Cc/Bcc"]) else { return }
-            let cc = app.textFields["Cc"]
-            capture("\(theme)-composeCopyFields", when: app.textFields["Bcc"])
+            let cc = app.textFields["compose-recipient-Cc"]
+            capture("\(theme)-composeCopyFields", when: app.textFields["compose-recipient-Bcc"])
             guard type("fam", into: cc, in: app) else { return }
             capture("\(theme)-composeRecipientSuggestions", when: button(containing: "Family", in: app))
         case .labelPicker:

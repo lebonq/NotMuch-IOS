@@ -410,6 +410,8 @@ struct ComposeView: View {
                         }), prompt: Text(""))
                         .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .focused($activeRecipient, equals: recipient)
+                        .accessibilityLabel(recipient.rawValue)
+                        .accessibilityIdentifier("compose-recipient-\(recipient.rawValue)")
                         .frame(minWidth: 120)
                 }
             }
