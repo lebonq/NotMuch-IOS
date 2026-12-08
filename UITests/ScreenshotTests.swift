@@ -205,8 +205,14 @@ final class ScreenshotTests: XCTestCase {
         case .outbox:
             capture("\(theme)-draftsOutbox")
         case .compose:
+            // To already holds the draft's address: tap its end and start a second recipient.
             // Match the suggestion by address: the inbox row behind the sheet also starts with the name.
-            if type("stu", into: app.textFields["compose-recipient-To"], in: app) {
+            let to = app.textFields["compose-recipient-To"]
+            if to.waitForExistence(timeout: 5) {
+                to.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+            }
+            if app.keyboards.firstMatch.waitForExistence(timeout: 5) {
+                to.typeText(", stu")
                 let suggestion = button(containing: "studio@example.test", in: app)
                 capture("\(theme)-composeToSuggestions", when: suggestion)
                 tap(suggestion)
@@ -269,6 +275,7 @@ final class ScreenshotTests: XCTestCase {
     private func capture(_ name: String, when element: XCUIElement) {
         guard element.waitForExistence(timeout: 10), element.isHittable else {
             XCTFail("Could not see the expected content for \(name): \(element)")
+            capture("\(name)-unexpected")
             return
         }
         capture(name)
@@ -377,8 +384,9 @@ final class ScreenshotTests: XCTestCase {
             captureSettled(name, showing: "check the query syntax", in: app)
         case .searchOffline:
             guard type("tag:project \n", into: field, in: app) else { return }
-            // Both offline messages mention mail saved "on this iPhone".
-            captureSettled(name, showing: "on this iPhone", in: app)
+            // Results remembered from an earlier online search show under an offline banner;
+            // without them the empty state says so. Both mention being offline.
+            captureSettled(name, showing: "offline", in: app)
         default:
             XCTFail("\(screen) is not a search variant")
         }
@@ -387,8 +395,11 @@ final class ScreenshotTests: XCTestCase {
     /// The Mail tab shows the same empty, error or offline state from the same fixture, so its
     /// hidden copy may match first: wait for the text to exist, let the view settle, then capture.
     private func captureSettled(_ name: String, showing text: String, in app: XCUIApplication) {
-        guard element(text, in: app).waitForExistence(timeout: 10) else {
+        let match = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
+        guard match.waitForExistence(timeout: 10) else {
             XCTFail("Could not see \"\(text)\" for \(name)")
+            // Keep what did show, to diagnose the failed step.
+            capture("\(name)-unexpected")
             return
         }
         Thread.sleep(forTimeInterval: 1)
