@@ -8,7 +8,7 @@ on:
       screens:
         description: Screens to capture after the unit tests
         type: choice
-        options: [all, features, search]
+        options: [all, features, keyboard, search]
         default: all
 
 permissions:
@@ -58,16 +58,19 @@ jobs:
           SCREENS: ${{ inputs.screens }}
         run: |
           suite=NotMuchRustIOSUITests
-          tests=("-only-testing:$suite")
           case "$SCREENS" in
-            features)
-              tests=()
-              for screen in Accounts Contacts LabelManager Move Offline Reader Search Settings SmartFolders; do
-                tests+=("-only-testing:$suite/ScreenshotTests/test$screen")
-              done
-              ;;
-            search) tests=("-only-testing:$suite/ScreenshotTests/testSearch") ;;
+            features) screens=(Accounts Compose Contacts LabelFilter LabelManager LabelPicker Move Offline Reader Search Settings SmartFolders) ;;
+            keyboard) screens=(Compose LabelFilter LabelPicker Search) ;;
+            search) screens=(Search) ;;
+            *) screens=() ;;
           esac
+          tests=("-only-testing:$suite")
+          if (( ${#screens[@]} > 0 )); then
+            tests=()
+            for screen in "${screens[@]}"; do
+              tests+=("-only-testing:$suite/ScreenshotTests/test$screen")
+            done
+          fi
           xcrun simctl bootstatus "$SIMULATOR" -b
           xcrun simctl status_bar "$SIMULATOR" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
           xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \

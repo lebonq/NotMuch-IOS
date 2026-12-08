@@ -6,7 +6,7 @@ import XCTest
 final class ScreenshotTests: XCTestCase {
     private enum Screen: String, CaseIterable {
         case inbox, mailboxes, reader, labels, compose, outbox, settings
-        case details, move, labelManager, smartFolders, contacts, accounts, movesReview
+        case details, move, labelManager, labelFilter, smartFolders, contacts, accounts, movesReview
         case search, labelPicker, offline, connect, newsletter, attachments
     }
 
@@ -26,6 +26,7 @@ final class ScreenshotTests: XCTestCase {
     func testDetails() throws { try captureBothThemes(.details) }
     func testMove() throws { try captureBothThemes(.move) }
     func testLabelManager() throws { try captureBothThemes(.labelManager) }
+    func testLabelFilter() throws { try captureBothThemes(.labelFilter) }
     func testSmartFolders() throws { try captureBothThemes(.smartFolders) }
     func testContacts() throws { try captureBothThemes(.contacts) }
     func testAccounts() throws { try captureBothThemes(.accounts) }
@@ -38,7 +39,7 @@ final class ScreenshotTests: XCTestCase {
     func testAttachments() throws { try captureBothThemes(.attachments) }
 
     private func captureBothThemes(_ screen: Screen) throws {
-        let fixtures = try fixtureText()
+        let fixtures = try fixtureText(plainReader: screen == .reader)
         for theme in ["light", "dark"] {
             do {
                 try XCTContext.runActivity(named: "\(theme)-\(screen.rawValue)") { _ in
@@ -57,8 +58,14 @@ final class ScreenshotTests: XCTestCase {
                         captureSearch(in: app, theme: theme)
                     } else {
                         try open(screen, in: app)
-                        capture("\(theme)-\(screen.rawValue)")
-                        captureRelated(to: screen, in: app, theme: theme)
+                        if screen == .labelFilter {
+                            let filter = app.searchFields.firstMatch
+                            guard type("proj", into: filter, in: app) else { return }
+                            capture("\(theme)-labelFilter", when: button(containing: "project", in: app))
+                        } else {
+                            capture("\(theme)-\(screen.rawValue)")
+                            captureRelated(to: screen, in: app, theme: theme)
+                        }
                     }
                 }
             }
@@ -74,7 +81,7 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
         case .reader:
             row("Studio North", in: app).tap()
-            XCTAssertTrue(app.buttons["Show all recipients"].firstMatch.waitForExistence(timeout: 10))
+            XCTAssertTrue(element("Here are the first sketches for Thursday.", in: app).waitForExistence(timeout: 10))
         case .newsletter:
             // The selected first message of this conversation is the HTML newsletter, so it opens expanded.
             row("Studio North", in: app).tap()
@@ -151,7 +158,7 @@ final class ScreenshotTests: XCTestCase {
             let preview = app.buttons["Preview"]
             let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: preview)
             XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, "Preview should be enabled")
-        case .labelManager:
+        case .labelManager, .labelFilter:
             try openSettingsLink("Labels", in: app)
             XCTAssertTrue(app.navigationBars["Labels"].waitForExistence(timeout: 10))
         case .smartFolders:
@@ -176,6 +183,16 @@ final class ScreenshotTests: XCTestCase {
             capture("\(theme)-drawer")
         case .outbox:
             capture("\(theme)-draftsOutbox")
+        case .compose:
+            guard tap(app.buttons["Cc/Bcc"]) else { return }
+            let cc = app.textFields["Cc"]
+            capture("\(theme)-composeCopyFields", when: app.textFields["Bcc"])
+            guard type("fam", into: cc, in: app) else { return }
+            capture("\(theme)-composeRecipientSuggestions", when: button(containing: "Family", in: app))
+        case .labelPicker:
+            let query = app.textFields["Find or create a label"]
+            guard type("follow-up", into: query, in: app) else { return }
+            capture("\(theme)-labelPickerCreate", when: app.buttons["Create “follow-up”"].firstMatch)
         case .move:
             guard tap(app.buttons["Preview"]) else { return }
             let confirm = app.buttons["Move 1 copy"]
@@ -184,9 +201,6 @@ final class ScreenshotTests: XCTestCase {
         case .reader:
             guard tap(app.buttons["Show all recipients"].firstMatch) else { return }
             capture("\(theme)-readerRecipients", when: app.buttons["Hide recipients"].firstMatch)
-            guard tap(app.buttons["Message actions"].firstMatch),
-                  tap(app.buttons["Text"].firstMatch) else { return }
-            capture("\(theme)-readerText", when: element("Here are the first sketches for Thursday.", in: app))
         case .settings:
             guard element("Administrator", in: app).waitForExistence(timeout: 10) else {
                 XCTFail("Settings permissions did not load")
@@ -198,12 +212,7 @@ final class ScreenshotTests: XCTestCase {
             guard tap(button(containing: "Changes made offline", in: app), scrolling: app) else { return }
             capture("\(theme)-offlineChanges", when: element("Everything is in sync", in: app))
         case .labelManager:
-            let filter = app.searchFields.firstMatch
-            guard tap(filter) else { return }
-            filter.typeText("proj")
-            capture("\(theme)-labelFilter", when: button(containing: "project", in: app))
-            guard tap(app.buttons["Cancel"].firstMatch),
-                  tap(button(containing: "project", in: app)) else { return }
+            guard tap(button(containing: "project", in: app)) else { return }
             capture("\(theme)-labelAppearance", when: app.switches["Hide from lists"])
             guard tap(app.buttons["Rename…"].firstMatch, scrolling: app) else { return }
             capture("\(theme)-labelRename", when: app.textFields["New label name"])
@@ -276,8 +285,9 @@ final class ScreenshotTests: XCTestCase {
             ("searchTo", "to:", "SENT TO · 2"),
         ]
         for (screen, query, heading) in suggestions {
-            enterSearch(query, in: field, app: app)
-            guard app.staticTexts[heading].waitForExistence(timeout: 5) else {
+            resetSearch(in: app)
+            guard type(query, into: field, in: app),
+                  app.staticTexts[heading].waitForExistence(timeout: 5) else {
                 XCTFail("Search suggestions missing for \(query)")
                 continue
             }
@@ -290,7 +300,9 @@ final class ScreenshotTests: XCTestCase {
         }
 
         // Finish the tag token before submitting so the results replace suggestions.
-        enterSearch("tag:project \n", in: field, app: app)
+        resetSearch(in: app)
+        guard tap(field) else { return }
+        field.typeText("tag:project \n")
         guard app.buttons["Save as folder"].waitForExistence(timeout: 10) else {
             XCTFail("Search results did not load")
             return
@@ -298,11 +310,19 @@ final class ScreenshotTests: XCTestCase {
         capture("\(theme)-search")
     }
 
-    private func enterSearch(_ text: String, in field: XCUIElement, app: XCUIApplication) {
+    private func resetSearch(in app: XCUIApplication) {
         let clear = app.buttons["Clear query"]
         if clear.exists { clear.tap() }
-        field.tap()
+    }
+
+    private func type(_ text: String, into field: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard tap(field) else { return false }
+        guard app.keyboards.firstMatch.waitForExistence(timeout: 5) else {
+            XCTFail("The keyboard did not appear for \(field)")
+            return false
+        }
         field.typeText(text)
+        return true
     }
 
     /// Reader → "Message actions" menu → the named item.
@@ -340,9 +360,22 @@ final class ScreenshotTests: XCTestCase {
         add(attachment)
     }
 
-    private func fixtureText() throws -> String {
+    private func fixtureText(plainReader: Bool) throws -> String {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mail", withExtension: "json"),
                                 "UITests/Fixtures/mail.json is missing from the test bundle")
-        return try String(contentsOf: url, encoding: .utf8)
+        let data = try Data(contentsOf: url)
+        guard plainReader else { return String(decoding: data, as: UTF8.self) }
+        // Keep the newsletter formatted while the reader walkthrough shows the plain-text view.
+        var fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var routes = try XCTUnwrap(fixture["routes"] as? [String: [String: Any]])
+        var route = try XCTUnwrap(routes["GET /preferences"])
+        var preferences = try XCTUnwrap(route["json"] as? [String: Any])
+        var reader = try XCTUnwrap(preferences["reader"] as? [String: Any])
+        reader["prefer_text"] = true
+        preferences["reader"] = reader
+        route["json"] = preferences
+        routes["GET /preferences"] = route
+        fixture["routes"] = routes
+        return String(decoding: try JSONSerialization.data(withJSONObject: fixture), as: UTF8.self)
     }
 }

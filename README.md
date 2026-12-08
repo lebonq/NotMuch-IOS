@@ -91,12 +91,15 @@ capture. It renders each screen in light and dark from the disposable data in
 ```sh
 gh workflow run test-ios.yml --ref <branch>                      # all screens
 gh workflow run test-ios.yml --ref <branch> -f screens=features   # recently added views
+gh workflow run test-ios.yml --ref <branch> -f screens=keyboard   # typed-input states
 gh workflow run test-ios.yml --ref <branch> -f screens=search     # Search only
 ```
 
 The features set covers saved searches, Search results and suggestions, expanded
 reader recipients, plain-text reading, move confirmation, notification settings,
 offline changes, and editors for accounts, contacts, groups, labels and smart folders.
+The keyboard set types into Search, Compose recipients, and label filters or creation
+fields. It waits for the relevant suggestions or action with the software keyboard open.
 
 To capture the PWA with the same data and pair the two sets
 side by side, run:
