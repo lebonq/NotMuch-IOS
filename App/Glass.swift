@@ -40,6 +40,8 @@ struct GlassBar<Content: View>: View {
             .glassGroup()
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
+            // Solid panel under the floating bar, so scrolled content never shows through.
+            .background(Color.nmBackground.ignoresSafeArea(edges: .bottom))
     }
 }
 
