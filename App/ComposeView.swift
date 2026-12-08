@@ -405,8 +405,8 @@ struct ComposeView: View {
                     TextField(recipient.rawValue, text: Binding(
                         get: { input.query },
                         set: { newValue in
-                            let glue = (input.prefix.isEmpty || input.prefix.hasSuffix(" ")) ? "" : " "
-                            binding.wrappedValue = input.prefix + glue + newValue
+                            // Read the stored value now, not the render-time `input`, so a stale closure cannot re-add chips.
+                            binding.wrappedValue = RecipientInput.applying(typed: newValue, to: binding.wrappedValue)
                         }), prompt: Text(""))
                         .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .focused($activeRecipient, equals: recipient)
