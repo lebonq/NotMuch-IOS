@@ -489,7 +489,10 @@ struct MailboxView: View {
         }
         .sheet(isPresented: $showLabels) {
             if let labels {
-                LabelChangesView(labels: labels, tagColors: tagColors) { add, remove in
+                LabelChangesView(
+                    labels: labels, tagColors: tagColors,
+                    selectedTags: rows.filter { selection.contains($0.id) }.map { Set($0.message.tags) }
+                ) { add, remove in
                     let ids = selectedIDs
                     Task { await mutate(path: ["tags"], ids: ids, add: add, remove: remove) }
                 }
