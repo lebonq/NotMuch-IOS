@@ -58,8 +58,8 @@ struct QuickReplyBar: View {
                     .disabled(busy || offline)
                     .padding(.horizontal, 10).padding(.vertical, 8)
                     .frame(minHeight: 44)
-                    .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine, lineWidth: 1))
+                    // A light tint only: the field sits on the glass panel and must let the mail show through.
+                    .background(Color.nmText.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityLabel("Quick reply")
                     .accessibilityIdentifier("quick-reply-field")
                 if expanded {
@@ -84,8 +84,12 @@ struct QuickReplyBar: View {
                 .disabled(busy)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(Color.nmBackground)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        // A floating Liquid Glass panel inset like the action bar below it, so the mail stays
+        // visible through it instead of being cut off by an opaque strip.
+        .glassSurface(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
         .task { prefs = await CompositionPreferences.load(from: server) }
         .sheet(item: $check, onDismiss: afterSheet) { item in
             SendCheckSheet(
