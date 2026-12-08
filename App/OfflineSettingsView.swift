@@ -24,14 +24,15 @@ struct OfflineSettingsView: View {
             } header: { SectionHeader("Storage") }
             .listRowBackground(Color.nmPanel)
             Section {
-                Picker("Window", selection: choice) {
-                    Text("Recent").tag(Choice.recent)
-                    Text("1 wk").tag(Choice.week)
-                    Text("1 mo").tag(Choice.month)
-                    Text("3 mo").tag(Choice.threeMonths)
-                    Text("Custom").tag(Choice.custom)
+                Picker("Keep on this iPhone", selection: choice) {
+                    Text("Recent conversations").tag(Choice.recent)
+                    Text("Last week").tag(Choice.week)
+                    Text("Last month").tag(Choice.month)
+                    Text("Last 3 months").tag(Choice.threeMonths)
+                    Text("Custom dates").tag(Choice.custom)
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
+                .frame(minHeight: 44)
                 if choice.wrappedValue == .custom {
                     DatePicker("From", selection: $from, displayedComponents: .date)
                         .datePickerStyle(.compact)
@@ -43,7 +44,7 @@ struct OfflineSettingsView: View {
                 if let query = policy.query(now: Date()) {
                     Text(rangeText).font(.footnote).foregroundStyle(Color.nmMuted)
                     Text(query).font(.footnote.monospaced()).foregroundStyle(Color.nmMuted)
-                    Text("New mail in this period is downloaded automatically, and mail that leaves it is removed. The 50 conversations you opened last are kept too.")
+                    Text("New mail in this period downloads automatically. Your last 50 opened conversations stay too.")
                         .font(.footnote).foregroundStyle(Color.nmMuted)
                 } else {
                     Text("Keeps the 50 conversations you opened most recently.")

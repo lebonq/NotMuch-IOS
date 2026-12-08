@@ -9,6 +9,7 @@ final class ScreenshotTests: XCTestCase {
         case details, move, labelManager, labelFilter, smartFolders, contacts, accounts, movesReview
         case search, labelPicker, offline, connect, newsletter, attachments
         case searchFromPrefix, searchEmpty, searchError, searchOffline, composeReply, composeDialogs
+        case notifications
 
         /// Search states whose fixture leaves the inbox empty or failing.
         var startsWithoutInbox: Bool { [.searchEmpty, .searchError, .searchOffline].contains(self) }
@@ -48,6 +49,7 @@ final class ScreenshotTests: XCTestCase {
     func testSearchOffline() throws { try captureBothThemes(.searchOffline) }
     func testComposeReply() throws { try captureBothThemes(.composeReply) }
     func testComposeDialogs() throws { try captureBothThemes(.composeDialogs) }
+    func testNotifications() throws { try captureBothThemes(.notifications) }
 
     private func captureBothThemes(_ screen: Screen) throws {
         let fixtures = try fixtureText(for: screen)
@@ -188,6 +190,9 @@ final class ScreenshotTests: XCTestCase {
         case .labelManager, .labelFilter:
             try openSettingsLink("Labels", in: app)
             XCTAssertTrue(app.navigationBars["Labels"].waitForExistence(timeout: 10))
+        case .notifications:
+            try openSettingsLink("Notifications", in: app)
+            XCTAssertTrue(app.switches["Announce new mail"].waitForExistence(timeout: 10), "Notification settings did not load")
         case .smartFolders:
             try openSettingsLink("Smart folders", in: app)
             XCTAssertTrue(element("tag:project", in: app).waitForExistence(timeout: 10))
