@@ -123,6 +123,30 @@ struct AccountDraft: Equatable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// Same plain-address check the contact editor uses: one `@`, text on both sides, no spaces.
+    static func looksLikeAddress(_ value: String) -> Bool {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = text.split(separator: "@", omittingEmptySubsequences: false)
+        return parts.count == 2 && !parts[0].isEmpty && parts[1].contains(".")
+            && !text.contains(" ") && !parts[1].hasPrefix(".") && !parts[1].hasSuffix(".")
+    }
+
+    var isNameValid: Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && !trimmed.contains("/")
+    }
+
+    /// The address a sending profile gives the account. Valid when no profile is chosen or the
+    /// profile lists none (nothing to check); otherwise every permitted address must be valid.
+    static func isAddressValid(_ permitted: [String]) -> Bool {
+        permitted.allSatisfy(looksLikeAddress)
+    }
+
+    /// Create stays disabled until the name and (when a sending profile supplies one) the address are valid.
+    func canCreate(permittedAddresses: [String]) -> Bool {
+        isNameValid && Self.isAddressValid(permittedAddresses)
+    }
+
     func body() -> AccountWriteBody {
         AccountWriteBody(
             name: name.trimmingCharacters(in: .whitespaces),
@@ -161,21 +185,6 @@ struct AccountsManager: View {
     var body: some View {
         List {
             Section {
-                if isAdmin {
-                    HStack(spacing: 8) {
-                        if isAdmin {
-                            Text("Admin")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Color.nmAccentSoft, in: Capsule())
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.nmBackground)
-                }
                 if let error { Text(error).foregroundStyle(Color.nmError) }
                 if !isAdmin {
                     Text("Only server administrators can create, change or remove accounts. You can view them here.")
@@ -202,21 +211,9 @@ struct AccountsManager: View {
                     .listRowBackground(Color.nmBackground)
                     .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
                 }
-                if isAdmin {
-                    Button { creating = true } label: {
-                        Label("New account", systemImage: "plus")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(listVersion == nil)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.nmBackground)
-                }
             }
-            Text("One shared mailbox database \u{00B7} removing an account never deletes mail")
-                .font(.system(size: 12)).foregroundStyle(Color.nmFaint)
+            Text("One shared mailbox database. Removing an account never deletes mail.")
+                .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.nmBackground)
         }
@@ -228,8 +225,15 @@ struct AccountsManager: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if isAdmin {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text("Accounts").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.nmText)
+                        Text("Admin").font(.system(size: 12)).foregroundStyle(Color.accentColor)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { creating = true } label: { Image(systemName: "plus") }
+                    Button { creating = true } label: { Image(systemName: "plus").frame(minWidth: 44, minHeight: 44) }
                         .accessibilityLabel("Add account")
                         .disabled(listVersion == nil)
                 }
@@ -292,31 +296,34 @@ private struct AccountRow: View {
     var lastSync: Date?
 
     private func badge(_ text: String, ok: Bool) -> some View {
-        Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(ok ? Color.nmOK : Color.nmWarn)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background((ok ? Color.nmOK : Color.nmWarn).opacity(0.15), in: Capsule())
+        HStack(spacing: 4) {
+            Image(systemName: ok ? "checkmark" : "exclamationmark.triangle.fill")
+                .font(.system(size: 10, weight: .bold))
+            Text(text).font(.system(size: 12)).lineLimit(1)
+        }
+        .foregroundStyle(ok ? Color.accentColor : Color.nmWarn)
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(ok ? Color.nmAccentSoft : Color.nmWarnSoft, in: Capsule())
+        .fixedSize()
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            InitialsAvatar(name: account.displayName ?? account.name, size: 36)
+        HStack(alignment: .top, spacing: 12) {
+            InitialsAvatar(name: account.displayName ?? account.name, size: 40)
             VStack(alignment: .leading, spacing: 3) {
-                Text(account.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.nmText)
+                Text(account.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.nmText)
                 if let email = account.email, !email.isEmpty {
-                    Text(email).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.nmSecondary)
+                    Text(email).font(.system(size: 14)).foregroundStyle(Color.nmSecondary)
                 }
-                Text(account.filterDescription.isEmpty ? "No filter" : account.filterDescription)
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.nmMuted)
+                filterLine
                 if let counts = entry?.counts {
                     Text("\(counts.total) messages \u{00B7} \(counts.unread) unread")
-                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+                        .font(.system(size: 13)).foregroundStyle(Color.nmSecondary)
                 } else if let failure = entry?.error {
-                    Text(failure).font(.system(size: 12)).foregroundStyle(Color.nmWarn)
+                    Text(failure).font(.system(size: 13)).foregroundStyle(Color.nmWarn)
                 }
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     if account.sendingProfile != nil {
                         badge(account.sendingAvailable ? "Sending OK" : "Sending unavailable", ok: account.sendingAvailable)
                     }
@@ -325,20 +332,62 @@ private struct AccountRow: View {
                     }
                     if account.offline { badge("Offline", ok: false) }
                 }
+                .padding(.top, 3)
                 if let profile = account.syncProfile, !profile.isEmpty {
                     Text("Syncs with \(profile)" + (lastSync.map { " \u{00B7} " + SyncText.lastSynced($0).lowercased() } ?? ""))
-                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+                        .font(.system(size: 13)).foregroundStyle(Color.nmSecondary)
                 }
                 if let profile = account.sendingProfile, !profile.isEmpty {
                     Text("Sends as \(account.displayName ?? profile)")
-                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+                        .font(.system(size: 13)).foregroundStyle(Color.nmSecondary)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(9)
-        .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine, lineWidth: 1))
+        .padding(12)
+        .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Mono only for the notmuch query syntax; the "No filter" and folder text stay sans.
+    @ViewBuilder private var filterLine: some View {
+        if let query = account.query, !query.isEmpty {
+            HStack(spacing: 0) {
+                if let folder = account.folder, !folder.isEmpty {
+                    Text("folder: \(folder) | query: ").font(.system(size: 13)).foregroundStyle(Color.nmSecondary)
+                } else {
+                    Text("query: ").font(.system(size: 13)).foregroundStyle(Color.nmSecondary)
+                }
+                Text(query).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color.nmSecondary)
+            }
+        } else {
+            Text(account.filterDescription.isEmpty ? "No filter" : account.filterDescription)
+                .font(.system(size: 13)).foregroundStyle(Color.nmSecondary)
+        }
+    }
+}
+
+/// Shared look of the account forms: one panel row per field, label left, value right.
+struct NMFormFieldRow: View {
+    let title: String
+    let prompt: String
+    @Binding var text: String
+    var mono = false
+    var keyboard: UIKeyboardType = .default
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title).font(.system(size: 16)).foregroundStyle(Color.nmText)
+            TextField(title, text: $text, prompt: Text(prompt).foregroundStyle(Color.nmMuted))
+                .font(.system(size: 16, design: mono ? .monospaced : .default))
+                .multilineTextAlignment(.trailing)
+                .foregroundStyle(Color.nmSecondary)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityLabel(title)
+        }
+        .frame(minHeight: 44)
+        .listRowBackground(Color.nmPanel)
     }
 }
 
@@ -351,14 +400,14 @@ private struct AccountFormSections: View {
     var body: some View {
         Section("Account") {
             if isNew {
-                TextField("Name", text: $draft.name).textInputAutocapitalization(.never).autocorrectionDisabled().nmListField()
+                NMFormFieldRow(title: "Name", prompt: "Required", text: $draft.name)
             } else {
-                LabeledContent("Name", value: draft.name)
+                LabeledContent("Name", value: draft.name).listRowBackground(Color.nmPanel)
             }
         }
         Section {
-            TextField("Folder", text: $draft.folder).textInputAutocapitalization(.never).autocorrectionDisabled().nmListField()
-            TextField("Query", text: $draft.query).textInputAutocapitalization(.never).autocorrectionDisabled().nmListField()
+            NMFormFieldRow(title: "Folder", prompt: "Optional", text: $draft.folder)
+            NMFormFieldRow(title: "Query", prompt: "Optional", text: $draft.query, mono: true)
         } header: {
             Text("Filter")
         } footer: {
@@ -374,11 +423,13 @@ private struct AccountFormSections: View {
                     Text(draft.sendingProfile).tag(draft.sendingProfile)
                 }
             }
+            .frame(minHeight: 44).listRowBackground(Color.nmPanel)
             if let profile = catalog.sending.first(where: { $0.id == draft.sendingProfile }),
                !profile.permittedAddresses.isEmpty {
                 LabeledContent("Address", value: profile.permittedAddresses.joined(separator: ", "))
+                    .frame(minHeight: 44).listRowBackground(Color.nmPanel)
             }
-            TextField("Display name", text: $draft.displayName).nmListField()
+            NMFormFieldRow(title: "Display name", prompt: "Optional", text: $draft.displayName)
         }
         Section("Synchronization") {
             Picker("Sync profile", selection: $draft.syncProfile) {
@@ -390,7 +441,10 @@ private struct AccountFormSections: View {
                     Text(draft.syncProfile).tag(draft.syncProfile)
                 }
             }
+            .frame(minHeight: 44).listRowBackground(Color.nmPanel)
             Toggle("Offline account", isOn: $draft.offline)
+                .toggleStyle(SwitchToggleStyle(tint: Color.accentColor))
+                .frame(minHeight: 44).listRowBackground(Color.nmPanel)
         }
     }
 }
@@ -408,9 +462,15 @@ private struct AccountCreateView: View {
     @State private var error: String?
     @State private var busy = false
 
+    /// Create stays inert (but readable) until the name and address are valid.
+    private var canCreate: Bool {
+        let permitted = catalog.sending.first(where: { $0.id == draft.sendingProfile })?.permittedAddresses ?? []
+        return !busy && version != nil && draft.canCreate(permittedAddresses: permitted)
+    }
+
     var body: some View {
         Form {
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(Color.nmError).listRowBackground(Color.nmPanel) }
             AccountFormSections(draft: $draft, catalog: catalog, isNew: true, editable: true)
         }
         .nmScreenBackground()
@@ -419,8 +479,10 @@ private struct AccountCreateView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Create") { Task { await create() } }
-                    .disabled(busy || version == nil || draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Create") { if canCreate { Task { await create() } } }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(canCreate ? Color.accentColor : Color.nmSecondary)
+                    .accessibilityHint(canCreate ? "" : "Enter a valid name and address first")
             }
         }
     }
@@ -511,6 +573,7 @@ private struct AccountDetailView: View {
             }
         }
         .nmScreenBackground()
+        .toolbar(.hidden, for: .tabBar)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Remove \(name)?", isPresented: $confirmRemoval, titleVisibility: .visible) {

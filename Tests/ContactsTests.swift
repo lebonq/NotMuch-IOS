@@ -91,4 +91,27 @@ final class ContactsTests: XCTestCase {
         XCTAssertEqual(try complete("enz "), "Enzo Martin <enzo@example.test>, ")
         XCTAssertEqual(try complete("a@x.test,  enz "), "a@x.test, Enzo Martin <enzo@example.test>, ")
     }
+
+    func testAdditionalEmailsSplitAndJoinRoundTrip() {
+        XCTAssertEqual(ContactEditing.splitEmails("a@x.test\n b@x.test ;c@x.test,\n\n"), ["a@x.test", "b@x.test", "c@x.test"])
+        XCTAssertEqual(ContactEditing.joinEmails(["a@x.test", "b@x.test"]), "a@x.test\nb@x.test")
+        XCTAssertEqual(ContactEditing.splitEmails(ContactEditing.joinEmails(["a@x.test", "b@x.test"])), ["a@x.test", "b@x.test"])
+        XCTAssertEqual(ContactEditing.splitEmails(""), [])
+    }
+
+    func testAddingMembersValidatesAndReportsProblems() {
+        let result = ContactEditing.add("new@x.test, bad, A@x.test", to: ["a@x.test"])
+        XCTAssertEqual(result.members, ["a@x.test", "new@x.test"])
+        XCTAssertEqual(result.invalid, ["bad"])
+        XCTAssertEqual(result.duplicates, ["A@x.test"])
+        XCTAssertNotNil(ContactEditing.message(for: result))
+        let clean = ContactEditing.add("ok@x.test", to: [])
+        XCTAssertNil(ContactEditing.message(for: clean))
+        XCTAssertEqual(clean.members, ["ok@x.test"])
+    }
+
+    func testAddressCountLabel() {
+        XCTAssertEqual(ContactEditing.addressCount(1), "1 address")
+        XCTAssertEqual(ContactEditing.addressCount(3), "3 addresses")
+    }
 }
