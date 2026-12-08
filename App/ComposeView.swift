@@ -27,6 +27,9 @@ struct ComposeView: View {
     @FocusState private var activeRecipient: Recipient?
     @State private var contacts: ContactBook?
     @State private var contactError: String?
+    @State private var historyEnabled = false
+    @State private var history: [CorrespondentSuggestions.Correspondent] = []
+    @State private var showDiscardSheet = false
     @State private var content: ComposeContent?
     @State private var draft: Draft?
     @State private var savedFields: DraftFields?
@@ -117,7 +120,17 @@ struct ComposeView: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        Menu {
+                            Button("Save draft", systemImage: "square.and.arrow.down") {
+                                Task { await perform { _ = try await save() } }
+                            }
+                            Button("Discard draft", systemImage: "trash", role: .destructive) { discard = true }
+                        } label: {
+                            Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("More")
+                        .disabled(busy || draft == nil || conflict != nil || draft?.editable != true)
                         if let sendReason {
                             Text(sendReason)
                                 .font(.system(size: 11)).foregroundStyle(Color.nmMuted)
@@ -132,14 +145,13 @@ struct ComposeView: View {
                     }
                 }
             }
-            .confirmationDialog("Send this message?", isPresented: $showReview, titleVisibility: .visible) {
-                Button("Send") { Task { await send() } }
-                Button("Cancel", role: .cancel) { ready = nil }
-            } message: {
-                if let ready {
-                    Text(([ready.identity?.email, draft?.fields.to].compactMap { $0 }
-                        + ready.questions.map(\.message)).joined(separator: "\n"))
-                }
+            .bottomConfirmSheet(
+                isPresented: $showReview,
+                title: SendReview.title(recipientCount: recipientCount),
+                primaryTitle: "Send now",
+                onConfirm: { Task { await send() } }
+            ) {
+                if let draft, let ready { sendReviewGrid(draft, ready) }
             }
             .sheet(item: $check, onDismiss: runPendingFix) { item in
                 SendCheckSheet(
@@ -154,16 +166,27 @@ struct ComposeView: View {
                 )
                 .nmSheetChrome()
             }
-            .confirmationDialog("Discard this draft?", isPresented: $discard, titleVisibility: .visible) {
-                Button("Discard Draft", role: .destructive) {
-                    Task {
-                        await perform {
-                            guard let draft else { return }
-                            try await server.discardDraft(draft)
-                            dismiss()
+            .onChange(of: discard) { _, wanted in
+                if wanted { showDiscardSheet = true; discard = false }
+            }
+            .nmFittedSheet(isPresented: $showDiscardSheet) {
+                ComposeConfirmSheet(
+                    title: "Discard this draft?",
+                    message: "This removes the draft from every device.",
+                    primaryTitle: "Discard Draft",
+                    cancelTitle: "Keep editing",
+                    onConfirm: {
+                        showDiscardSheet = false
+                        Task {
+                            await perform {
+                                guard let draft else { return }
+                                try await server.discardDraft(draft)
+                                dismiss()
+                            }
                         }
-                    }
-                }
+                    },
+                    onCancel: { showDiscardSheet = false }
+                )
             }
             .fileImporter(isPresented: $importFile, allowedContentTypes: [.data]) { result in
                 Task {
@@ -179,6 +202,7 @@ struct ComposeView: View {
                 guard activeRecipient != nil, contacts == nil else { return }
                 await loadContacts()
             }
+            .task(id: historyKey) { await lookupHistory(historyKey) }
             .task(id: prefs.autosaveSeconds) {
                 guard let interval = AutosavePolicy.interval(prefs.autosaveSeconds) else { return }
                 while !Task.isCancelled {
@@ -206,36 +230,28 @@ struct ComposeView: View {
         .interactiveDismissDisabled(busy || draft?.fields != savedFields)
     }
 
+    /// Plain header row: 58pt label column, at least 48pt high, hairline divider below.
     private func headerRow<Content: View>(
-        _ label: String, boxed: Bool = true, @ViewBuilder content: () -> Content
+        _ label: String, @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 0) {
                 Text(label)
                     .font(.system(size: 14))
                     .foregroundStyle(Color.nmMuted)
-                    .frame(width: 52, alignment: .leading)
+                    .frame(width: 58, alignment: .leading)
                     .accessibilityHidden(true)
-                if boxed {
-                    HStack(spacing: 6) { content() }
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 34)
-                        .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
-                } else {
-                    content()
-                }
+                content()
             }
-            .frame(minHeight: 34)
+            .frame(minHeight: 48)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
             Rectangle().fill(Color.nmDivider).frame(height: 1)
         }
     }
 
     @ViewBuilder private func editor(_ draft: Draft) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            headerRow("From", boxed: false) {
+            headerRow("From") {
                 if let name = draft.fields.account {
                     Circle().fill(MailStyle.accountColor(name)).frame(width: 9, height: 9)
                         .padding(.trailing, 6).accessibilityHidden(true)
@@ -252,10 +268,23 @@ struct ComposeView: View {
                 .nmSecondaryButton()
                 Spacer(minLength: 0)
             }
-            recipient(.to, trailingButton: showCcBcc ? nil : "Cc/Bcc")
+            recipient(.to, trailing: .toggle)
             if showCcBcc {
-                recipient(.cc, trailingButton: nil)
-                recipient(.bcc, trailingButton: nil)
+                recipient(.cc, trailing: .none)
+                recipient(.bcc, trailing: .none)
+            } else if let summary = CopyFields.summary(cc: draft.fields.cc, bcc: draft.fields.bcc) {
+                Button { showCcBcc = true } label: {
+                    VStack(spacing: 0) {
+                        Text(summary)
+                            .font(.system(size: 14)).foregroundStyle(Color.nmSecondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.leading, 58).padding(.horizontal, 12)
+                        Rectangle().fill(Color.nmDivider).frame(height: 1)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show Cc and Bcc. \(summary)")
             }
             if let contactError {
                 Text(contactError).font(.footnote).foregroundStyle(Color.nmMuted)
@@ -273,23 +302,6 @@ struct ComposeView: View {
             .padding(.horizontal, 12).padding(.top, 8)
             if tab == .preview { previewPane } else { bodyEditor(draft) }
             if !draft.attachments.isEmpty { attachmentChips(draft) }
-            HStack {
-                Button { Task { await perform { _ = try await save() } } } label: {
-                    Text("Save draft").nmSecondaryButton()
-                }
-                Spacer()
-                Button { discard = true } label: {
-                    Text("Discard draft")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Color.nmError)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 32)
-                        .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
-                }
-            }
-            .font(.system(size: 14))
-            .padding(.horizontal, 12).padding(.vertical, 10)
             if !draft.editable {
                 Text("Delivery status: \(draft.status)")
                     .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
@@ -323,10 +335,9 @@ struct ComposeView: View {
                 Button {
                     showQuoted = true
                 } label: {
-                    Text("\u{203A} Show quoted text \u{00B7} \(count) lines")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color.nmMuted)
+                    quotePill("\u{203A} Show quoted text \u{00B7} \(count) lines")
                 }
+                .buttonStyle(.plain)
             } else {
                 TextEditor(text: full)
                     .accessibilityLabel("Message body")
@@ -336,15 +347,25 @@ struct ComposeView: View {
                     Button {
                         showQuoted = false
                     } label: {
-                        Text("\u{2039} Hide quoted text")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color.nmMuted)
+                        quotePill("\u{2039} Hide quoted text")
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
         .padding(.horizontal, 12)
         .padding(.top, 6)
+    }
+
+    private func quotePill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(Color.nmSecondary)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .background(Color.nmRaised, in: Capsule())
+            .overlay(Capsule().stroke(Color.nmLine, lineWidth: 1))
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var previewPane: some View {
@@ -420,35 +441,77 @@ struct ComposeView: View {
         .disabled(busy || conflict != nil || !draft.editable)
     }
 
+    /// Attach, format and insert in a flat 46pt row that rides above the keyboard.
     private func bottomBar(_ draft: Draft) -> some View {
-        HStack(spacing: 4) {
-            Button { importFile = true } label: { GlassBarIcon("paperclip").frame(width: 44) }
-                .accessibilityLabel("Attach file")
-            Menu {
-                Picker("Format", selection: field(\.bodyFormat, fallback: "plain")) {
-                    Text("Plain text").tag("plain")
-                    Text("Markdown").tag("markdown")
+        VStack(spacing: 0) {
+            Rectangle().fill(Color.nmDivider).frame(height: 1)
+            HStack(spacing: 0) {
+                Button { importFile = true } label: { accessoryIcon("paperclip") }
+                    .accessibilityLabel("Attach file")
+                Menu {
+                    Picker("Format", selection: field(\.bodyFormat, fallback: "plain")) {
+                        Text("Plain text").tag("plain")
+                        Text("Markdown").tag("markdown")
+                    }
+                } label: {
+                    accessoryIcon("textformat")
                 }
-            } label: {
-                GlassBarIcon("textformat").frame(width: 44)
+                .accessibilityLabel("Format")
+                if let content {
+                    insertMenu(content, account: draft.fields.account)
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 19))
+                        .frame(width: 48, height: 46)
+                }
+                Spacer(minLength: 0)
             }
-            .accessibilityLabel("Format")
-            if let content {
-                insertMenu(content, account: draft.fields.account)
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 19))
-                    .foregroundStyle(Color.nmText)
-                    .frame(width: 44, height: 44)
+            .padding(.horizontal, 8)
+            .frame(height: 46)
+        }
+        .foregroundStyle(Color.accentColor)
+        .background(Color.nmRaised)
+        .disabled(busy || conflict != nil || !draft.editable)
+    }
+
+    private func accessoryIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 19))
+            .frame(width: 48, height: 46)
+            .contentShape(Rectangle())
+    }
+
+    private var recipientCount: Int {
+        guard let fields = draft?.fields else { return 0 }
+        return SendReview.recipientCount(to: fields.to, cc: fields.cc, bcc: fields.bcc)
+    }
+
+    @ViewBuilder private func sendReviewGrid(_ draft: Draft, _ ready: Preflight) -> some View {
+        let rows = SendReview.rows(
+            from: ready.identity?.email ?? draft.fields.account, to: draft.fields.to,
+            subject: draft.fields.subject, attachments: draft.attachments.map(\.name)
+        )
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows, id: \.label) { row in
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text(row.label).font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+                        .frame(width: 92, alignment: .leading)
+                    Text(row.value).font(.system(size: 15)).foregroundStyle(Color.nmText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.vertical, 8)
+                Rectangle().fill(Color.nmDivider).frame(height: 1)
+            }
+            ForEach(ready.questions.map(\.message), id: \.self) { message in
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.nmWarn)
+                    Text(message).font(.system(size: 14)).foregroundStyle(Color.nmText)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.nmWarnSoft, in: RoundedRectangle(cornerRadius: 10))
+                .padding(.top, 8)
             }
         }
-        .padding(.horizontal, 6)
-        .frame(height: 52)
-        .glassSurface(in: Capsule())
-        .glassGroup()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 6)
-        .disabled(busy || conflict != nil || !draft.editable)
     }
 
     private func conflictSection(_ conflict: DraftConflict) -> some View {
@@ -478,63 +541,147 @@ struct ComposeView: View {
         .disabled(busy)
     }
 
-    @ViewBuilder private func recipient(_ recipient: Recipient, trailingButton: String?) -> some View {
+    private enum CopyToggle { case none, toggle }
+
+    @ViewBuilder private func recipient(_ recipient: Recipient, trailing: CopyToggle) -> some View {
         let binding = field(recipient.path, fallback: "")
         let input = RecipientInput(binding.wrappedValue)
         let tokens = QuoteFold.recipientTokens(input.prefix)
+        let sections = activeRecipient == recipient
+            ? input.sections(book: contacts, history: history) : []
         headerRow(recipient.rawValue) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(Array(tokens.enumerated()), id: \.offset) { entry in
-                        HStack(spacing: 4) {
-                            Text(entry.element).font(.system(size: 14)).lineLimit(1)
-                            Button {
-                                var kept = tokens
-                                kept.remove(at: entry.offset)
-                                if !input.query.isEmpty { kept.append(input.query) }
-                                binding.wrappedValue = kept.joined(separator: ", ")
-                            } label: {
-                                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                            }
-                            .accessibilityLabel("Remove \(entry.element)")
+            RecipientFlow {
+                ForEach(Array(tokens.enumerated()), id: \.offset) { entry in
+                    HStack(spacing: 2) {
+                        Text(entry.element).font(.system(size: 14)).lineLimit(1)
+                        Button {
+                            var kept = tokens
+                            kept.remove(at: entry.offset)
+                            if !input.query.isEmpty { kept.append(input.query) }
+                            binding.wrappedValue = kept.joined(separator: ", ")
+                        } label: {
+                            Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+                                .frame(width: 30, height: 30).contentShape(Rectangle())
                         }
-                        .foregroundStyle(Color.nmText)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Color.nmAccentSoft, in: Capsule())
+                        .accessibilityLabel("Remove \(entry.element)")
                     }
-                    TextField(recipient.rawValue, text: Binding(
-                        get: { input.query },
-                        set: { newValue in
-                            // Read the stored value now, not the render-time `input`, so a stale closure cannot re-add chips.
-                            binding.wrappedValue = RecipientInput.applying(typed: newValue, to: binding.wrappedValue)
-                        }), prompt: Text(""))
-                        .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .focused($activeRecipient, equals: recipient)
-                        .accessibilityLabel(recipient.rawValue)
-                        .accessibilityIdentifier("compose-recipient-\(recipient.rawValue)")
-                        .frame(minWidth: 120)
+                    .foregroundStyle(Color.nmText)
+                    .padding(.leading, 10).padding(.trailing, 2)
+                    .frame(minHeight: 32)
+                    .background(Color.nmAccentSoft, in: Capsule())
                 }
+                TextField(recipient.rawValue, text: Binding(
+                    get: { input.query },
+                    set: { newValue in
+                        // Read the stored value now, not the render-time `input`, so a stale closure cannot re-add chips.
+                        binding.wrappedValue = RecipientInput.applying(typed: newValue, to: binding.wrappedValue)
+                    }), prompt: Text(""))
+                    .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($activeRecipient, equals: recipient)
+                    .accessibilityLabel(recipient.rawValue)
+                    .accessibilityIdentifier("compose-recipient-\(recipient.rawValue)")
+                    .frame(minHeight: 32)
             }
-            if let trailingButton {
-                Button(trailingButton) { showCcBcc = true }
-                    .font(.system(size: 13))
+            .padding(.vertical, 8)
+            if trailing == .toggle {
+                Button { showCcBcc.toggle() } label: {
+                    Group {
+                        if showCcBcc {
+                            Image(systemName: "chevron.up").font(.system(size: 14, weight: .semibold))
+                        } else {
+                            Text("Cc/Bcc").font(.system(size: 13))
+                        }
+                    }
                     .foregroundStyle(Color.nmMuted)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(showCcBcc ? "Hide Cc and Bcc" : "Cc/Bcc")
             }
         }
-        if activeRecipient == recipient, let contacts {
-            ForEach(input.matches(contacts), id: \.address) { match in
-                Button {
-                    binding.wrappedValue = input.inserting(match)
-                    activeRecipient = nil
-                } label: {
-                    VStack(alignment: .leading) {
-                        Text(match.name)
-                        if match.name != match.address { Text(match.address).font(.caption) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
+        .overlay(alignment: .bottomLeading) {
+            if !sections.isEmpty {
+                suggestionCard(sections, input: input, binding: binding)
+                    .alignmentGuide(.bottom) { $0[.top] }
+            }
+        }
+        .zIndex(activeRecipient == recipient ? 1 : 0)
+    }
+
+    /// Floating card under the active row: drawn over the rows below, so Subject never moves.
+    private func suggestionCard(
+        _ sections: [RecipientInput.Section], input: RecipientInput, binding: Binding<String>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(sections, id: \.title) { section in
+                Text(section.title.uppercased())
+                    .font(.system(size: 11, weight: .bold)).foregroundStyle(Color.nmMuted)
+                    .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 2)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(section.matches, id: \.address) { match in
+                    Button {
+                        binding.wrappedValue = input.inserting(match)
+                        activeRecipient = nil
+                    } label: { suggestionRow(match) }
+                    .buttonStyle(.plain)
                 }
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.nmLine, lineWidth: 1))
+        .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+        .padding(.horizontal, 8).padding(.top, 2)
+        .accessibilityIdentifier("compose-suggestions")
+    }
+
+    private func suggestionRow(_ match: RecipientInput.Match) -> some View {
+        HStack(spacing: 12) {
+            if match.kind == .group {
+                Image(systemName: "person.2.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 36, height: 36)
+                    .background(Color.nmAccentSoft, in: Circle())
+                    .accessibilityHidden(true)
+            } else {
+                CorrespondentAvatar(
+                    row: CorrespondentSuggestions.Row(
+                        name: match.name == match.address ? nil : match.name,
+                        address: match.address, count: nil, last: nil),
+                    size: 36)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(match.name).font(.system(size: 16, weight: .medium)).foregroundStyle(Color.nmText).lineLimit(1)
+                Text(match.kind == .group ? "\(match.addressCount) addresses" : match.address)
+                    .font(.system(size: 13)).foregroundStyle(Color.nmMuted).lineLimit(1)
+                    .opacity(match.kind != .group && match.name == match.address ? 0 : 1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private var historyKey: String? {
+        guard historyEnabled, let active = activeRecipient else { return nil }
+        let query = RecipientInput(draft?.fields[keyPath: active.path] ?? "").query
+        return query.count >= 2 ? query : nil
+    }
+
+    /// Debounced "sent to" lookup for the recipient being typed; a stale answer is dropped.
+    @MainActor private func lookupHistory(_ key: String?) async {
+        guard let key else { history = []; return }
+        guard let body = CorrespondentSuggestions.requestBody(direction: .to, text: key) else { return }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard !Task.isCancelled else { return }
+        do {
+            let (data, _) = try await server.request(["correspondents"], method: "POST", body: body)
+            guard !Task.isCancelled, let rows = CorrespondentSuggestions.decode(data) else { return }
+            history = rows
+        } catch {
+            if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
         }
     }
 
@@ -567,6 +714,9 @@ struct ComposeView: View {
 
     @MainActor private func loadContacts() async {
         contactError = nil
+        if let caps: MailCapabilities = try? await server.get(["capabilities"]) {
+            historyEnabled = caps.features.contains(CorrespondentSuggestions.feature)
+        }
         do {
             contacts = try await server.loadContactBook().book
         } catch {
@@ -742,6 +892,31 @@ struct ComposeView: View {
     }
 }
 
+/// Pure helpers for the send review sheet.
+enum SendReview {
+    static func recipientCount(to: String, cc: String, bcc: String) -> Int {
+        [to, cc, bcc].reduce(0) { $0 + QuoteFold.recipientTokens($1).count }
+    }
+
+    static func title(recipientCount: Int) -> String {
+        recipientCount == 1 ? "Send to 1 recipient?" : "Send to \(recipientCount) recipients?"
+    }
+
+    struct Row: Equatable {
+        let label: String
+        let value: String
+    }
+
+    static func rows(from: String?, to: String, subject: String, attachments: [String]) -> [Row] {
+        [
+            Row(label: "From", value: from ?? "\u{2014}"),
+            Row(label: "To", value: to.isEmpty ? "\u{2014}" : QuoteFold.recipientTokens(to).joined(separator: ", ")),
+            Row(label: "Subject", value: subject.isEmpty ? "(No subject)" : subject),
+            Row(label: "Attachments", value: attachments.isEmpty ? "None" : attachments.joined(separator: ", ")),
+        ]
+    }
+}
+
 /// Pure helpers for the compose screen.
 enum QuoteFold {
     /// Splits a body at its first quoted line (starting with ">"). The attribution line
@@ -796,6 +971,8 @@ struct OutboxView: View {
     @State private var confirmCancel = false
     /// Queued deliveries still inside the server's undo-send delay.
     @State private var cancellable: Set<String> = []
+    /// Opens the Sent mailbox in the list behind this screen, when the mailbox list knows one.
+    var onOpenSent: (() -> Void)? = nil
 
     var body: some View {
         Group {
@@ -870,7 +1047,18 @@ struct OutboxView: View {
                         Button {
                             dismiss()
                             onEdit(ComposeTarget(mode: "reopen", draftID: item.id))
-                        } label: { title(item) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "doc.text").foregroundStyle(Color.nmMuted)
+                                    .frame(width: 24).accessibilityHidden(true)
+                                title(item)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.nmFaint)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
                         .listRowBackground(Color.nmBackground)
                     }
                 } header: {
@@ -930,24 +1118,37 @@ struct OutboxView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text("Uncertain")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.nmWarn)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.black)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
-                    .overlay(Capsule().stroke(Color.nmWarn, lineWidth: 1))
+                    .background(Color.nmWarn, in: Capsule())
             }
             Text(item.to).font(.system(size: 13)).foregroundStyle(Color.nmSecondary).lineLimit(1)
-            Text("The server could not confirm whether this message was delivered. Check your Sent folder before sending it again.")
+            Text("The server stopped before it confirmed delivery, so this message may already be in Sent. Check there before sending it again.")
                 .font(.system(size: 13))
                 .foregroundStyle(Color.nmText)
             if let failure = item.error {
-                Text(failure).font(.system(size: 12)).foregroundStyle(Color.nmSecondary)
+                Text("Server said: \(failure)").font(.system(size: 12)).foregroundStyle(Color.nmSecondary)
             }
-            Button("Send again\u{2026}") { Task { await reviewRetry(item) } }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .tint(Color.nmWarn)
-                .disabled(receipt != nil)
+            Button { Task { await reviewRetry(item) } } label: {
+                Text("Send again\u{2026}")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.black)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Color.nmWarn, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(receipt != nil)
+            if let onOpenSent {
+                Button(action: onOpenSent) {
+                    Text("Check Sent folder")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color.nmSecondary)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(12)
         .background(Color.nmWarnSoft, in: RoundedRectangle(cornerRadius: 10))

@@ -447,7 +447,11 @@ struct MailboxView: View {
             OfflineChangesView(server: server, tagColors: tagColors)
         }
         .navigationDestination(isPresented: $showOutbox) {
-            OutboxView(server: server, onEdit: { composer = $0 }, onSessionExpired: onSessionExpired)
+            OutboxView(
+                server: server, onEdit: { composer = $0 }, onSessionExpired: onSessionExpired,
+                onOpenSent: (mailboxes + folders).first { $0.name.lowercased() == "sent" }.map { box in
+                    { showOutbox = false; choose(box) }
+                })
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

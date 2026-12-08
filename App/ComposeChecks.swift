@@ -188,3 +188,76 @@ enum QuickReplyRules {
         !offline && !busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
+
+/// Chips and the text field wrap onto new rows; the last subview (the field) fills what is left of its row.
+struct RecipientFlow: Layout {
+    var spacing: CGFloat = 6
+    var minimumField: CGFloat = 120
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        var frames: [CGRect] = []
+        for (index, view) in subviews.enumerated() {
+            var size = view.sizeThatFits(.unspecified)
+            let isField = index == subviews.count - 1
+            let wanted = isField ? max(size.width, minimumField) : min(size.width, width)
+            if x > 0, x + wanted > width {
+                x = 0; y += rowHeight + spacing; rowHeight = 0
+            }
+            size.width = isField ? max(width - x, minimumField) : wanted
+            if width.isFinite { size.width = min(size.width, width) }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (CGSize(width: width.isFinite ? width : widest, height: y + rowHeight), frames)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(width: proposal.width ?? .infinity, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = arrange(width: bounds.width, subviews: subviews)
+        for (view, frame) in zip(subviews, result.frames) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
+/// Bottom confirmation with a custom cancel title (the shared sheet always says "Cancel").
+struct ComposeConfirmSheet: View {
+    let title: String
+    var message: String? = nil
+    let primaryTitle: String
+    let cancelTitle: String
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(Color.nmText)
+            if let message {
+                Text(message).font(.system(size: 14)).foregroundStyle(Color.nmMuted)
+            }
+            Button(action: onConfirm) {
+                Text(primaryTitle)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(Color.nmError, in: RoundedRectangle(cornerRadius: 14))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+            Button(cancelTitle, action: onCancel)
+                .font(.system(size: 16))
+                .foregroundStyle(Color.nmMuted)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
+        .padding(.bottom, 8)
+    }
+}
