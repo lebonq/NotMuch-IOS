@@ -154,13 +154,13 @@ enum SettingsSection: String, CaseIterable {
     /// Title plus the words people might type to find it.
     var keywords: [String] {
         switch self {
-        case .server: return ["server", "sync now", "administrator"]
+        case .server: return ["server", "sync now", "administrator", "pair", "pairing", "device", "qr", "code"]
         case .lookAndFeel: return ["look and feel", "appearance", "theme", "dark", "light", "accent", "colour", "color", "list starts as", "start", "inbox"]
         case .composing: return ["composing", "undo send", "delay", "reply", "cursor", "quote", "autosave", "draft", "attachment reminder", "empty subject", "warn"]
         case .reading: return ["reading", "message format", "plain text", "fold", "quoted", "mark as read", "remote images", "sender address"]
         case .sync: return ["sync", "account", "synchronize"]
         case .notifications: return ["notifications", "alerts", "new mail"]
-        case .organisation: return ["mail organisation", "labels", "tags", "colours", "smart folders", "moves"]
+        case .organisation: return ["mail organisation", "labels", "tags", "colours", "smart folders", "moves", "rules", "label rules"]
         case .offline: return ["offline", "download", "cache"]
         case .contacts: return ["contacts", "accounts", "identities", "sending", "people", "groups"]
         case .backup: return ["backup", "export", "reset", "restore", "defaults"]

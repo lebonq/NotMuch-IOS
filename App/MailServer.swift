@@ -213,7 +213,7 @@ struct MailServer: Codable {
     private static func responseError(_ status: Int) -> MailError {
         switch status {
         case 300..<400: return MailError("The server redirected the request. Enter its final HTTPS address.")
-        case 403: return MailError("The server denied access. Check that your iPhone is connected to Tailscale with an allowed login.")
+        case 403: return MailError("The server denied access. Check that your iPhone is connected to Tailscale with an allowed login.", status: 403)
         default: return MailError("The server returned HTTP \(status).", status: status)
         }
     }

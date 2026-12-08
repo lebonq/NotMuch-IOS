@@ -66,6 +66,9 @@ struct MailboxView: View {
     @State private var openedMessage: MailSummary?
     @State private var showDrawer = false
     @State private var lastSync: Date?
+    @State private var syncStatus: SyncStatus?
+    @State private var showSync = false
+    @State private var offlineSince: Date?
     @State private var showOutbox = false
     @State private var moveTarget: MoveTarget?
     @State private var outboxItems: [OutboxItem] = []
@@ -163,6 +166,7 @@ struct MailboxView: View {
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             await checkArrivals()
+            await refreshSyncStatus()
             if loadedPage >= 0 || offline { await load(reset: true, preservePages: true) }
             OfflineSync.shared.start()
             await followRevisions()
@@ -176,6 +180,9 @@ struct MailboxView: View {
             composer = nil
             tab = .mail
             openedMessage = target.summary
+        }
+        .onChange(of: offline) { _, isOffline in
+            offlineSince = isOffline ? Date() : nil
         }
         .onChange(of: openedMessage == nil) { _, closed in
             // Without live updates the list would keep showing a message read in the reader as unread.
@@ -205,12 +212,25 @@ struct MailboxView: View {
     }
 
     private var syncState: (text: String, ok: Bool) {
-        if let error { return (error, false) }
-        if offline { return (loading ? "connecting\u{2026}" : "offline \u{00B7} saved on this iPhone", loading) }
-        if liveWarning != nil { return ("offline", false) }
-        if loading { return ("syncing\u{2026}", true) }
-        if let lastSync { return ("synced " + lastSync.formatted(date: .omitted, time: .shortened), true) }
-        return ("ready", true)
+        SyncText.caption(
+            error: error, offline: offline, loading: loading, liveWarning: liveWarning != nil,
+            syncFailed: syncStatus?.hasFailure == true, lastSync: lastSync)
+    }
+
+    private var canSync: Bool { capabilities?.permissions.contains("sync") == true }
+
+    private var syncConnection: SyncConnection {
+        if offline { return .offline(since: offlineSince) }
+        return liveWarning != nil ? .livePaused : .online
+    }
+
+    private var syncFooter: SyncLine {
+        SyncText.footer(status: syncStatus, offline: offline, lastSync: lastSync)
+    }
+
+    @MainActor private func refreshSyncStatus() async {
+        guard !offline, let fresh: SyncStatus = try? await server.get(["sync", "status"]) else { return }
+        syncStatus = fresh
     }
 
     private var headerSubtitle: Text {
@@ -218,8 +238,6 @@ struct MailboxView: View {
         return Text(subtitle + " \u{00B7} ").foregroundColor(Color.secondary)
             + Text(state.text).foregroundColor(state.ok ? Color.secondary : Color.nmError)
     }
-
-    private var syncText: String { syncState.text }
 
     private var drawerWidth: CGFloat { min(340, UIScreen.main.bounds.width * 0.82) }
 
@@ -232,7 +250,8 @@ struct MailboxView: View {
             MailDrawer(
                 accounts: accounts, mailboxes: mailboxes, folders: folders,
                 selectedAccount: scope.account, currentQuery: scope.query, tagColors: tagColors,
-                canCompose: canCompose, reviewCount: uncertainCount, syncText: syncText,
+                canCompose: canCompose, reviewCount: uncertainCount, syncText: syncFooter.text, syncFailed: syncFooter.failed,
+                onSync: { showSync = true },
                 onSelectAccount: { scope.account = $0 },
                 onChoose: { choose($0) },
                 onOutbox: { showOutbox = true },
@@ -421,15 +440,29 @@ struct MailboxView: View {
                 if selecting { selectionMenu } else { optionsMenu }
             }
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    Text(title).font(.headline)
-                    headerSubtitle.font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                Button { showSync = true } label: {
+                    VStack(spacing: 0) {
+                        Text(title).font(.headline)
+                        headerSubtitle.font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
+                .accessibilityHint("Shows sync and connection status")
             }
         }
         .overlay(alignment: .bottomTrailing) {
             if canCompose, !selecting { composeButton }
+        }
+        .sheet(isPresented: $showSync) {
+            SyncStatusSheet(
+                server: server, canSync: canSync, connection: syncConnection,
+                accountNames: accounts.map(\.name), appLastSync: lastSync, initial: syncStatus,
+                onStatus: { syncStatus = $0 }, onSessionExpired: onSessionExpired
+            )
+            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showLabels) {
             if let labels {

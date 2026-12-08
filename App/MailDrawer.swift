@@ -11,6 +11,8 @@ struct MailDrawer: View {
     let canCompose: Bool
     let reviewCount: Int
     let syncText: String
+    var syncFailed = false
+    var onSync: (() -> Void)?
     let onSelectAccount: (String?) -> Void
     let onChoose: (Mailbox) -> Void
     let onOutbox: () -> Void
@@ -60,8 +62,33 @@ struct MailDrawer: View {
                     toolRow("Settings", systemImage: "gearshape")
                 }
             }
+            syncFooter
         }
         .background(Color.nmBackground)
+    }
+
+    /// One line of sync state; tapping opens the sync and connection sheet.
+    @ViewBuilder private var syncFooter: some View {
+        Divider()
+        Button {
+            dismiss()
+            onSync?()
+        } label: {
+            HStack(spacing: 8) {
+                Circle().fill(syncFailed ? Color.nmError : Color.nmOK).frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(syncText).font(.system(size: 13))
+                    .foregroundStyle(syncFailed ? Color.nmError : Color.nmMuted)
+                    .lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Color.nmFaint)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows sync and connection status")
     }
 
     private func accountRow(title: String, value: String?) -> some View {

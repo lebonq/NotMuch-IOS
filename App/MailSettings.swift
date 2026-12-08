@@ -46,23 +46,6 @@ struct MailPreferences: Decodable {
     let composition: ComposeContent?
 }
 
-private struct SyncStatus: Decodable {
-    struct Outcome: Decodable {
-        let account: String
-        let error: String?
-    }
-    let enabled: Bool
-    let running: Bool
-    let error: String?
-    let outcomes: [Outcome]
-    let configurationVersion: String?
-}
-
-private struct SyncRequest: Encodable {
-    let account: String?
-    let expectedConfigVersion: String?
-}
-
 struct MailSettings: View {
     let server: MailServer
     let capabilities: MailCapabilities?
@@ -94,8 +77,13 @@ struct MailSettings: View {
             Group {
             if let error { Text(error).foregroundStyle(Color.nmError) }
             if shows(.server) {
-                Section { serverCard }
-                    .listRowBackground(Color.nmPanel)
+                Section {
+                    serverCard
+                    NavigationLink {
+                        PairDeviceView(server: server, onSessionExpired: onSessionExpired)
+                    } label: { settingsRow("Pair another device", "Show a code or QR to sign in elsewhere", "qrcode") }
+                }
+                .listRowBackground(Color.nmPanel)
             }
             if shows(.lookAndFeel) {
                 Section(header: SectionHeader("Look and feel")) {
@@ -207,6 +195,9 @@ struct MailSettings: View {
                 NavigationLink {
                     SmartFolderEditorView(server: server, onChange: onChange, onSessionExpired: onSessionExpired)
                 } label: { settingsRow("Smart folders", "Saved searches in the sidebar", "bookmark") }
+                NavigationLink {
+                    LabelRulesView(server: server, onSessionExpired: onSessionExpired)
+                } label: { settingsRow("Label rules", "Tags added automatically (read-only)", "list.bullet.rectangle") }
                 if capabilities?.features.contains("physical_operations") == true {
                     NavigationLink {
                         FileOperationReviewView(server: server, onSessionExpired: onSessionExpired)
