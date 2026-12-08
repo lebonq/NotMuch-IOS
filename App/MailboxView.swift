@@ -866,11 +866,26 @@ struct MailboxView: View {
             }
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets())
-            .swipeActions(allowsFullSwipe: false) {
+            // Swipe right: archive (full swipe archives). Swipe left: read/unread, and a full
+            // swipe moves the message to Trash (the outermost button).
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 if canWrite, !scope.threaded {
-                    Button("Archive", systemImage: "archivebox") {
+                    Button(MailAction.archive.title, systemImage: MailAction.archive.symbol) {
                         Task { await apply(.archive, ids: [row.id]) }
                     }
+                    .tint(.accentColor)
+                }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if canWrite, !scope.threaded {
+                    Button(MailAction.trash.title, systemImage: MailAction.trash.symbol, role: .destructive) {
+                        Task { await apply(.trash, ids: [row.id]) }
+                    }
+                    Button(row.unread ? MailAction.markRead.title : MailAction.markUnread.title,
+                           systemImage: row.unread ? MailAction.markRead.symbol : MailAction.markUnread.symbol) {
+                        Task { await apply(row.unread ? .markRead : .markUnread, ids: [row.id]) }
+                    }
+                    .tint(.blue)
                 }
             }
             .contextMenu {
