@@ -164,9 +164,9 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         case .details:
             try openMessageAction("Message details…", in: app)
-            XCTAssertTrue(element("List-Unsubscribe", in: app).waitForExistence(timeout: 10))
-            XCTAssertTrue(app.buttons["Unsubscribe from Studio North updates"].waitForExistence(timeout: 10)
-                          || element("Unsubscribe from Studio North updates", in: app).waitForExistence(timeout: 5))
+            // The sheet opens on the summary; headers and unsubscribe sit lower (captureRelated).
+            XCTAssertTrue(element("This message", in: app).waitForExistence(timeout: 10), "Details summary missing")
+            XCTAssertTrue(element("Message-ID", in: app).waitForExistence(timeout: 10), "Message-ID row missing")
         case .move:
             try openMessageAction("Move to folder…", in: app)
             let copy = app.switches.firstMatch
@@ -271,6 +271,15 @@ final class ScreenshotTests: XCTestCase {
             guard tap(app.navigationBars["New account"].buttons["Cancel"]),
                   tap(button(containing: "alex@example.test", in: app)) else { return }
             capture("\(theme)-accountDetails", when: app.textFields["Folder"])
+        case .details:
+            // Rows below the fold are not created until scrolled into view.
+            let header = element("List-Unsubscribe", in: app)
+            for _ in 0..<6 where !header.exists { app.swipeUp() }
+            XCTAssertTrue(header.waitForExistence(timeout: 5), "List-Unsubscribe header missing")
+            let unsubscribe = element("Unsubscribe from Studio North updates", in: app)
+            for _ in 0..<3 where !unsubscribe.exists { app.swipeUp() }
+            XCTAssertTrue(unsubscribe.waitForExistence(timeout: 5), "Unsubscribe action missing")
+            capture("\(theme)-detailsHeaders")
         default:
             break
         }

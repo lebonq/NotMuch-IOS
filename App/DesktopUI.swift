@@ -3,6 +3,8 @@ import SwiftUI
 extension Color {
     static let nmBackground = Color("NMBackground")
     static let nmPanel = Color("NMPanel")
+    /// Unread row tint of the desktop list: #E8F1F9 light, #1E2A37 dark.
+    static let nmUnreadRow = Color("NMUnreadRow")
     static let nmRaised = Color("NMRaised")
     static let nmLine = Color("NMLine")
     static let nmDivider = Color("NMDivider")
@@ -43,9 +45,15 @@ struct MailRow: View {
     let labels: [String]
     let tagColors: [String: String]
     var attachment: Bool = false
+    var hiddenTags: Set<String> = []
+    /// Tag of the mailbox being viewed: it would repeat on every row.
+    var viewingTag: String?
 
     init(sender: String, date: String, subject: String, unread: Bool, thread: String? = nil,
-         labels: [String], tagColors: [String: String], attachment: Bool = false) {
+         labels: [String], tagColors: [String: String], attachment: Bool = false,
+         hiddenTags: Set<String> = [], viewingTag: String? = nil) {
+        self.hiddenTags = hiddenTags
+        self.viewingTag = viewingTag
         self.sender = sender
         self.date = date
         self.subject = subject
@@ -57,7 +65,7 @@ struct MailRow: View {
     }
 
     var body: some View {
-        let userLabels = MailStyle.userTags(labels)
+        let userLabels = TagChips.visible(labels, hidden: hiddenTags, viewing: viewingTag)
         HStack(alignment: .top, spacing: 8) {
             Circle()
                 .fill(unread ? Color.accentColor : Color.clear)
@@ -89,13 +97,8 @@ struct MailRow: View {
                             .font(.system(size: 12))
                             .foregroundStyle(Color.nmMuted)
                     }
-                    if let first = userLabels.first {
-                        TagBadge(name: first, override: tagColors[first])
-                        if userLabels.count > 1 {
-                            Text("+\(userLabels.count - 1)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color.nmMuted)
-                        }
+                    if !userLabels.isEmpty {
+                        TagChipRow(tags: userLabels, tagColors: tagColors)
                     }
                 }
             }
@@ -103,7 +106,7 @@ struct MailRow: View {
         .padding(.vertical, 7)
         .padding(.leading, 10)
         .padding(.trailing, 14)
-        .background(unread ? Color.nmPanel : Color.clear)
+        .background(unread ? Color.nmUnreadRow : Color.clear)
         .accessibilityElement(children: .combine)
     }
 }

@@ -75,3 +75,87 @@ extension MailStyle {
         return trimmed[trimmed.index(after: open)...].trimmingCharacters(in: CharacterSet(charactersIn: "> "))
     }
 }
+
+extension MailStyle {
+    /// ui/src/style.rs LABEL_SWATCHES.
+    static let labelSwatches: [UInt32] = [
+        0xE5484D, 0xF76B15, 0xE2A336, 0xA3B83B, 0x46A758, 0x12A594,
+        0x00A2C7, 0x3E7BFA, 0x6E56CF, 0xAB4ABA, 0xD6409F, 0x8D8D86,
+    ]
+
+    /// Index into `labelSwatches`: FNV-1a 64 over the UTF-8 name, modulo 12 (style::account_color).
+    static func accountSwatchIndex(_ name: String) -> Int {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in name.utf8 {
+            hash = (hash ^ UInt64(byte)) &* 0x100000001b3
+        }
+        return Int(hash % UInt64(labelSwatches.count))
+    }
+
+    static func accountHex(_ name: String) -> UInt32 { labelSwatches[accountSwatchIndex(name)] }
+
+    static func accountColor(_ name: String) -> Color { color(hex: accountHex(name)) }
+
+    static func color(hex rgb: UInt32) -> Color {
+        Color(
+            red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255,
+            blue: Double(rgb & 255) / 255
+        )
+    }
+}
+
+/// Where the Mail tab opens: the `list-start` setting.
+enum ListStart: Equatable {
+    case inbox
+    case lastSearch
+    case smartFolder(String)
+
+    static let defaultsKey = "list-start"
+    static let lastSearchKey = "last-search-query"
+    static let storageKey = defaultsKey
+    static let lastSearchQueryKey = lastSearchKey
+    static let inboxQuery = "tag:inbox"
+    private static let folderPrefix = "smart-folder:"
+
+    init(stored: String) { self = Self.parse(stored) }
+
+    /// The `list-start` value that round-trips through `parse`.
+    var stored: String {
+        switch self {
+        case .inbox: return "inbox"
+        case .lastSearch: return "last-search"
+        case .smartFolder(let name): return Self.folderPrefix + name
+        }
+    }
+
+    /// Unknown or empty values mean the inbox.
+    static func parse(_ raw: String?) -> ListStart {
+        guard let raw else { return .inbox }
+        if raw == "last-search" { return .lastSearch }
+        let prefix = "smart-folder:"
+        if raw.hasPrefix(prefix) {
+            let name = String(raw.dropFirst(prefix.count))
+            return name.isEmpty ? .inbox : .smartFolder(name)
+        }
+        return .inbox
+    }
+
+    /// The query to open, falling back to the inbox when the search or folder is missing.
+    func query(lastSearch: String?, folders: [Mailbox]) -> String {
+        switch self {
+        case .inbox:
+            return Self.inboxQuery
+        case .lastSearch:
+            let text = (lastSearch ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? Self.inboxQuery : text
+        case .smartFolder(let name):
+            return folders.first(where: { $0.name == name })?.query ?? Self.inboxQuery
+        }
+    }
+}
+
+/// Selection shortcuts over the loaded rows.
+enum RowSelection {
+    static func unread(_ rows: [MailboxRow]) -> Set<String> { Set(rows.filter(\.unread).map(\.id)) }
+    static func read(_ rows: [MailboxRow]) -> Set<String> { Set(rows.filter { !$0.unread }.map(\.id)) }
+}

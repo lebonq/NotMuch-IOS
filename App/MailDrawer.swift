@@ -7,9 +7,12 @@ struct MailDrawer: View {
     let folders: [Mailbox]
     let selectedAccount: String?
     let currentQuery: String
+    var tagColors: [String: String] = [:]
     let canCompose: Bool
     let reviewCount: Int
     let syncText: String
+    var syncFailed = false
+    var onSync: (() -> Void)?
     let onSelectAccount: (String?) -> Void
     let onChoose: (Mailbox) -> Void
     let onOutbox: () -> Void
@@ -47,7 +50,7 @@ struct MailDrawer: View {
                     if !folders.isEmpty {
                         SectionHeader("Smart folders")
                         ForEach(folders) { box in
-                            mailboxRow(box, systemImage: "bookmark")
+                            mailboxRow(box, systemImage: "bookmark", dots: true)
                         }
                     }
                     if canCompose {
@@ -59,8 +62,33 @@ struct MailDrawer: View {
                     toolRow("Settings", systemImage: "gearshape")
                 }
             }
+            syncFooter
         }
         .background(Color.nmBackground)
+    }
+
+    /// One line of sync state; tapping opens the sync and connection sheet.
+    @ViewBuilder private var syncFooter: some View {
+        Divider()
+        Button {
+            dismiss()
+            onSync?()
+        } label: {
+            HStack(spacing: 8) {
+                Circle().fill(syncFailed ? Color.nmError : Color.nmOK).frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(syncText).font(.system(size: 13))
+                    .foregroundStyle(syncFailed ? Color.nmError : Color.nmMuted)
+                    .lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Color.nmFaint)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows sync and connection status")
     }
 
     private func accountRow(title: String, value: String?) -> some View {
@@ -71,6 +99,10 @@ struct MailDrawer: View {
             HStack(spacing: 10) {
                 InitialsAvatar(name: title, size: 26)
                 Text(title).font(.system(size: 14)).foregroundStyle(Color.nmText)
+                if value != nil {
+                    Circle().fill(MailStyle.accountColor(title)).frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
+                }
                 Spacer()
                 if selectedAccount == value {
                     Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
@@ -83,7 +115,13 @@ struct MailDrawer: View {
         .buttonStyle(.plain)
     }
 
-    private func mailboxRow(_ box: Mailbox, systemImage: String) -> some View {
+    /// Smart folders that are exactly one `tag:X` get that tag's colour as a dot.
+    private func folderDot(_ box: Mailbox, enabled: Bool) -> Color? {
+        guard enabled, let tag = TagChips.exactTag(inQuery: box.query) else { return nil }
+        return TagBadge(name: tag, override: tagColors[tag]).swatch
+    }
+
+    private func mailboxRow(_ box: Mailbox, systemImage: String, dots: Bool = false) -> some View {
         let selected = box.query == currentQuery
         return Button {
             onChoose(box)
@@ -95,6 +133,9 @@ struct MailDrawer: View {
                     .frame(width: 28)
                 Text(box.name).font(.system(size: 14)).foregroundStyle(Color.nmText)
                 Spacer()
+                if let dot = folderDot(box, enabled: dots) {
+                    Circle().fill(dot).frame(width: 9, height: 9).accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 40)

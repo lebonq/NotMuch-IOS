@@ -6,9 +6,13 @@ struct FormattedMessageView: View {
     let server: MailServer
     let id: String
     let onSessionExpired: (MailError) -> Void
+    /// The reader's find bar state; `findActive` is true only for the message being searched.
+    @ObservedObject var find: ReaderFind
+    let findActive: Bool
 
     @Environment(\.openURL) private var openURL
     @State private var document: String?
+    @State private var findY: CGFloat = 0
     @State private var link: URL?
     @State private var showLink = false
     @State private var error: String?
@@ -52,9 +56,26 @@ struct FormattedMessageView: View {
                     onLink: { url in
                         link = url
                         showLink = true
+                    },
+                    findQuery: findActive ? find.query : "",
+                    findIndex: findActive ? find.current : 0,
+                    onFind: { count, y, current in
+                        guard findActive else { return }
+                        findY = y
+                        if find.count != count { find.count = count }
+                        if find.current != current { find.current = current }
+                        if count > 0 { find.requestScroll(to: "find-web-\(id)") }
                     }
                 )
                 .id(document)
+                .overlay(alignment: .top) {
+                    // Anchor for the reader's scroll view: the current match's vertical position.
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: max(0, findY))
+                        Color.clear.frame(height: 1).id("find-web-\(id)")
+                    }
+                    .allowsHitTesting(false)
+                }
                 .frame(height: contentLoaded ? max(44, contentHeight) : 80)
                 .overlay { if !contentLoaded { ProgressView() } }
                 .padding(.horizontal, -columnPadding)
@@ -81,7 +102,9 @@ struct FormattedMessageView: View {
                 ? "data: https: http:" : "data:"
             hiddenImages = Int(response.value(forHTTPHeaderField: "X-Remote-Images-Blocked") ?? "") ?? 0
             truncatedImages = Int(response.value(forHTTPHeaderField: "X-Inline-Images-Truncated") ?? "") ?? 0
-            // The inline view never zooms by itself; the fit script scales wide mail down.
+            // The page never zooms natively (that would grow the page sideways inside the reader column):
+            // the web view's own pinch gesture drives `__notmuchUserZoom`, which the fit script combines
+            // with its scale-to-fit factor.
             let viewport = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
             document = """
             <!doctype html><meta name="viewport" content="\(viewport)">
@@ -117,7 +140,11 @@ private struct IsolatedMailWebView: UIViewRepresentable {
     /// so its own backgrounds reach the edges; other mails always keep a 14 px text margin.
     static let fitScript = """
     (function () {
-      var viewWidth = 0;
+      var viewWidth = 0, userZoom = 1;
+      function applyZoom(factor) {
+        var z = factor * userZoom;
+        if (Math.abs(z - 1) > 0.001) { document.documentElement.style.setProperty('zoom', String(z)); }
+      }
       function fit() {
         var root = document.documentElement, body = document.body;
         if (!root || !body) { return; }
@@ -126,24 +153,75 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         body.style.setProperty('margin', '0', 'important');
         var available = viewWidth || window.innerWidth, needed = root.scrollWidth;
         if (needed > available * 1.04) {
-          root.style.setProperty('zoom', String(available / needed));
+          applyZoom(available / needed);
         } else {
           // Text mail: the margin wins over the mail's own body styles, and a few stray
           // pixels of overflow are zoomed away instead of dropping the margin.
           body.style.setProperty('padding', '0 14px', 'important');
           needed = root.scrollWidth;
-          if (needed > available + 1) {
-            root.style.setProperty('zoom', String(available / needed));
-          }
+          applyZoom(needed > available + 1 ? available / needed : 1);
         }
         window.webkit.messageHandlers.mailLayout.postMessage(needed);
       }
       // The app passes the web view's real width: WebKit may widen the layout viewport
       // to overflowing content, which would make innerWidth match the content.
       window.__notmuchFit = function (width) { viewWidth = width; fit(); };
+      window.__notmuchUserZoom = function (zoom) { userZoom = zoom; fit(); };
       fit();
       window.addEventListener('load', fit);
       window.addEventListener('resize', fit);
+    })();
+    """
+
+    /// Highlights matches of a query in the app's own content world (page scripts stay disabled).
+    /// Returns [count, y of the current match, its index]; an empty query clears the highlights.
+    static let findScript = """
+    (function () {
+      var marks = [];
+      function clear() {
+        marks.forEach(function (m) {
+          var p = m.parentNode;
+          if (!p) { return; }
+          p.replaceChild(document.createTextNode(m.textContent), m);
+          p.normalize();
+        });
+        marks = [];
+      }
+      window.__notmuchFind = function (query, index) {
+        clear();
+        if (!query || !document.body) { return [0, 0, 0]; }
+        var needle = query.toLowerCase();
+        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+          acceptNode: function (n) {
+            var t = n.parentNode ? n.parentNode.nodeName : '';
+            return (t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+          }
+        });
+        var nodes = [];
+        while (walker.nextNode()) { nodes.push(walker.currentNode); }
+        nodes.forEach(function (node) {
+          var text = node.nodeValue, lower = text.toLowerCase(), from = 0, at, frag = null;
+          while ((at = lower.indexOf(needle, from)) >= 0) {
+            if (!frag) { frag = document.createDocumentFragment(); }
+            if (at > from) { frag.appendChild(document.createTextNode(text.slice(from, at))); }
+            var m = document.createElement('mark');
+            m.style.cssText = 'background:rgba(0,103,96,.28);color:inherit;border-radius:2px;padding:0';
+            m.textContent = text.slice(at, at + needle.length);
+            frag.appendChild(m);
+            marks.push(m);
+            from = at + needle.length;
+          }
+          if (frag) {
+            if (from < text.length) { frag.appendChild(document.createTextNode(text.slice(from))); }
+            node.parentNode.replaceChild(frag, node);
+          }
+        });
+        if (!marks.length) { return [0, 0, 0]; }
+        var cur = ((index % marks.length) + marks.length) % marks.length;
+        marks[cur].style.cssText = 'background:#F2B35B;color:#000;border-radius:2px;padding:0';
+        var rect = marks[cur].getBoundingClientRect();
+        return [marks.length, rect.top + (window.scrollY || 0), cur];
+      };
     })();
     """
 
@@ -152,6 +230,9 @@ private struct IsolatedMailWebView: UIViewRepresentable {
     let onHeight: (CGFloat) -> Void
     let onLoaded: () -> Void
     let onLink: (URL) -> Void
+    var findQuery = ""
+    var findIndex = 0
+    var onFind: (Int, CGFloat, Int) -> Void = { _, _, _ in }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onHeight: onHeight, onLoaded: onLoaded, onLink: onLink)
@@ -164,6 +245,9 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         let controller = WKUserContentController()
         controller.addUserScript(WKUserScript(
             source: Self.fitScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
+        controller.addUserScript(WKUserScript(
+            source: Self.findScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
         ))
         controller.add(WeakScriptHandler(context.coordinator), contentWorld: .defaultClient, name: Self.handlerName)
         config.userContentController = controller
@@ -179,6 +263,7 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         view.scrollView.showsVerticalScrollIndicator = false
         view.scrollView.showsHorizontalScrollIndicator = false
         context.coordinator.observe(view)
+        context.coordinator.installZoomGestures(on: view)
         view.loadHTMLString(html, baseURL: nil)
         return view
     }
@@ -187,6 +272,8 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         context.coordinator.onHeight = onHeight
         context.coordinator.onLoaded = onLoaded
         context.coordinator.onLink = onLink
+        context.coordinator.onFind = onFind
+        context.coordinator.applyFind(query: findQuery, index: findIndex)
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
@@ -196,7 +283,13 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         coordinator.stop()
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
+        var onFind: (Int, CGFloat, Int) -> Void = { _, _, _ in }
+        private var userZoom: CGFloat = 1
+        private var pinchStart: CGFloat = 1
+        private var documentReady = false
+        private var wantedFind: (query: String, index: Int) = ("", 0)
+        private var appliedFind: (query: String, index: Int)?
         var onHeight: (CGFloat) -> Void
         var onLoaded: () -> Void
         var onLink: (URL) -> Void
@@ -215,6 +308,66 @@ private struct IsolatedMailWebView: UIViewRepresentable {
             webView = view
             observation = view.scrollView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
                 self?.measure()
+            }
+        }
+
+        func installZoomGestures(on view: WKWebView) {
+            let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+            pinch.delegate = self
+            view.addGestureRecognizer(pinch)
+            let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
+            doubleTap.numberOfTapsRequired = 2
+            doubleTap.delegate = self
+            view.addGestureRecognizer(doubleTap)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool { true }
+
+        @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
+            if gesture.state == .began { pinchStart = userZoom }
+            guard gesture.state == .began || gesture.state == .changed || gesture.state == .ended else { return }
+            setZoom(ReaderZoom.clamped(pinchStart * gesture.scale))
+        }
+
+        @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
+            if userZoom != 1 { setZoom(1) }
+        }
+
+        private func setZoom(_ value: CGFloat) {
+            guard abs(value - userZoom) > 0.005 else { return }
+            userZoom = value
+            guard let view = webView else { return }
+            // Zoomed in, a wide page needs sideways panning inside the reader column.
+            view.scrollView.isScrollEnabled = value > 1.001
+            view.scrollView.alwaysBounceVertical = false
+            view.scrollView.isDirectionalLockEnabled = true
+            view.evaluateJavaScript(
+                "window.__notmuchUserZoom && window.__notmuchUserZoom(\(Double(value)))",
+                in: nil, in: .defaultClient, completionHandler: nil
+            )
+        }
+
+        /// Runs the find script when the wanted query or index changed and the page is ready.
+        func applyFind(query: String, index: Int) {
+            wantedFind = (query, index)
+            guard documentReady, let view = webView else { return }
+            if let applied = appliedFind, applied.query == query, applied.index == index { return }
+            if appliedFind == nil, query.isEmpty { return }
+            appliedFind = (query, index)
+            guard let data = try? JSONSerialization.data(withJSONObject: [query]),
+                  let array = String(data: data, encoding: .utf8) else { return }
+            view.evaluateJavaScript(
+                "window.__notmuchFind && window.__notmuchFind(\(array)[0], \(index))",
+                in: nil, in: .defaultClient
+            ) { [weak self] result in
+                guard let self, case .success(let value) = result, let numbers = value as? [NSNumber],
+                      numbers.count == 3 else { return }
+                let current = numbers[2].intValue
+                self.appliedFind = (query, current)
+                DispatchQueue.main.async { self.onFind(numbers[0].intValue, CGFloat(numbers[1].doubleValue), current) }
             }
         }
 
@@ -244,6 +397,9 @@ private struct IsolatedMailWebView: UIViewRepresentable {
             // Measurements before this point may have run before the fit script existed.
             fittedWidth = 0
             measure()
+            documentReady = true
+            appliedFind = nil
+            applyFind(query: wantedFind.query, index: wantedFind.index)
             DispatchQueue.main.async { [weak self] in self?.onLoaded() }
         }
 
@@ -264,6 +420,14 @@ private struct IsolatedMailWebView: UIViewRepresentable {
             }
         }
     }
+}
+
+/// Pinch zoom of the formatted reader, the same 50 to 200 percent as the desktop reader.
+enum ReaderZoom {
+    static let minimum: CGFloat = 0.5
+    static let maximum: CGFloat = 2
+
+    static func clamped(_ value: CGFloat) -> CGFloat { min(max(value, minimum), maximum) }
 }
 
 final class DownloadedAttachment: Identifiable, Sendable {

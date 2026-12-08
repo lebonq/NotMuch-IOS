@@ -83,13 +83,16 @@ struct MailServer: Codable {
 
     /// Tag names are dictionary keys: read them without the snake-case key strategy,
     /// which would rewrite a tag such as `to_do`.
-    func tagColors() async throws -> [String: String] {
+    func tagColors() async throws -> [String: String] { try await tagPreferences().colors }
+
+    /// `tag_colors` and `hidden_tags` from one preferences read.
+    func tagPreferences() async throws -> (colors: [String: String], hidden: Set<String>) {
         let (data, _) = try await request(["preferences"])
         guard let document = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw MailError("The server returned a response this app could not read. Check server compatibility.")
         }
         let colors = (document["tag_colors"] as? [String: String]) ?? (document["custom_tags"] as? [String: String])
-        return colors ?? [:]
+        return (colors ?? [:], Set((document["hidden_tags"] as? [String]) ?? []))
     }
 
     func get<T: Decodable>(_ path: [String]) async throws -> T {
@@ -210,7 +213,7 @@ struct MailServer: Codable {
     private static func responseError(_ status: Int) -> MailError {
         switch status {
         case 300..<400: return MailError("The server redirected the request. Enter its final HTTPS address.")
-        case 403: return MailError("The server denied access. Check that your iPhone is connected to Tailscale with an allowed login.")
+        case 403: return MailError("The server denied access. Check that your iPhone is connected to Tailscale with an allowed login.", status: 403)
         default: return MailError("The server returned HTTP \(status).", status: status)
         }
     }
@@ -362,6 +365,25 @@ struct MailDetails: Decodable {
     let bodyError: String?
     let attachments: [MailAttachment]
     let hasUnsubscribe: Bool?
+    /// Added by newer servers; nil on older servers and in offline copies saved before they existed.
+    let messageId: String?
+    let inReplyTo: String?
+    let listId: String?
+    let replyTo: [String]?
+    let authHeaders: [AuthHeader]?
+}
+
+/// One `Authentication-Results` header as the server parsed it.
+struct AuthHeader: Decodable, Hashable {
+    let authservId: String?
+    let results: [AuthResult]
+    let raw: String?
+}
+
+struct AuthResult: Decodable, Hashable {
+    let method: String
+    let result: String
+    let domain: String?
 }
 
 struct MailAttachment: Decodable, Identifiable {

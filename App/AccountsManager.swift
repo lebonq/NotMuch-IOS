@@ -151,6 +151,7 @@ struct AccountsManager: View {
     @State private var listVersion: String?
     @State private var statistics: AccountStatisticsReport?
     @State private var catalog = ProfileCatalog()
+    @State private var syncStatus: SyncStatus?
     @State private var error: String?
     @State private var loaded = false
     @State private var creating = false
@@ -193,7 +194,9 @@ struct AccountsManager: View {
                             reload: { await reload() }, onChange: onChange, onSessionExpired: onSessionExpired
                         )
                     } label: {
-                        AccountRow(account: account, entry: statistics?.accounts[account.name])
+                        AccountRow(
+                            account: account, entry: statistics?.accounts[account.name],
+                            lastSync: syncStatus?.outcome(for: account.name)?.lastSuccess)
                     }
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.nmBackground)
@@ -262,6 +265,8 @@ struct AccountsManager: View {
         } catch {
             statistics = nil
         }
+        // Last sync is read-only context from the status; permission or network failures just hide it.
+        syncStatus = try? await server.get(["sync", "status"])
         if isAdmin {
             do {
                 let (data, _) = try await server.request(["service-profiles"])
@@ -283,6 +288,7 @@ struct AccountsManager: View {
 private struct AccountRow: View {
     let account: ManagedAccount
     let entry: AccountStatisticsReport.Entry?
+    var lastSync: Date?
 
     private func badge(_ text: String, ok: Bool) -> some View {
         Text(text)
@@ -317,6 +323,10 @@ private struct AccountRow: View {
                         badge(account.syncAvailable ? "Sync OK" : "Sync unavailable", ok: account.syncAvailable)
                     }
                     if account.offline { badge("Offline", ok: false) }
+                }
+                if let profile = account.syncProfile, !profile.isEmpty {
+                    Text("Syncs with \(profile)" + (lastSync.map { " \u{00B7} " + SyncText.lastSynced($0).lowercased() } ?? ""))
+                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
                 }
                 if let profile = account.sendingProfile, !profile.isEmpty {
                     Text("Sends as \(account.displayName ?? profile)")
