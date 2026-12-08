@@ -181,11 +181,14 @@ struct LabelManagementView: View {
                     onSessionExpired: onSessionExpired
                 )
             } label: { labelRowContent(name) }
-            .frame(minHeight: 44)
+            .listRowInsets(Self.denseInsets)
         } else {
-            labelRowContent(name).frame(minHeight: 44)
+            labelRowContent(name).listRowInsets(Self.denseInsets)
         }
     }
+
+    /// No extra vertical padding: the 44pt row content sets the height.
+    private static let denseInsets = EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
 
     private func labelRowContent(_ name: String) -> some View {
         HStack {
@@ -199,6 +202,7 @@ struct LabelManagementView: View {
                 Text("\(count)").font(.system(size: 13).monospacedDigit()).foregroundStyle(Color.nmMuted)
             }
         }
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
 
@@ -225,7 +229,9 @@ struct LabelManagementView: View {
                             Spacer()
                             Image(systemName: "lock.fill").font(.caption).foregroundStyle(Color.nmFaint)
                         }
+                        .frame(minHeight: 44)
                         .opacity(0.5)
+                        .listRowInsets(Self.denseInsets)
                     }
                 } header: {
                     SectionHeader("System")
@@ -240,7 +246,7 @@ struct LabelManagementView: View {
         }
         .nmScreenBackground()
         .listSectionSpacing(.compact)
-        .environment(\.defaultMinListRowHeight, 36)
+        .environment(\.defaultMinListRowHeight, 44)
         .navigationTitle("Labels")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search labels")
         .disabled(busy)

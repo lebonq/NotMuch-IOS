@@ -84,3 +84,17 @@ enum MailCounts {
         return result
     }
 }
+
+/// The inbox header's second line: the mailbox's real totals, never the number of loaded rows.
+enum MailboxSubtitle {
+    /// "All accounts ▾ · 12 messages · 2 unread". Without known totals only the place shows;
+    /// offline, the saved-mail count is labelled as saved ("12 saved").
+    static func text(place: String, total: Int?, unread: Int?, offline: Bool, saved: Int) -> String {
+        let head = "\(place) \u{25BE}"
+        if offline { return "\(head) \u{00B7} \(saved) saved" }
+        guard let total else { return head }
+        var line = "\(head) \u{00B7} \(total) \(total == 1 ? "message" : "messages")"
+        if let unread { line += " \u{00B7} \(unread) unread" }
+        return line
+    }
+}

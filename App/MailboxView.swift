@@ -19,6 +19,8 @@ struct MailboxView: View {
     @State private var chip = ScopeChip.all
     @State private var chipBase: String?
     @State private var chipCounts: [ScopeChip: Int] = [:]
+    /// The account and query `chipCounts` answers, so totals of another query never show.
+    @State private var chipCountsFor = ""
     @State private var drawerCounts: [String: Int] = [:]
     @State private var capabilities: MailCapabilities?
     @State private var accounts: [AccountSummary] = []
@@ -222,11 +224,12 @@ struct MailboxView: View {
     }
 
     private var subtitle: String {
-        let place = scope.account ?? "All accounts"
-        let count = rows.count
-        let unread = shownRows.filter { $0.unread }.count
-        let noun = scope.threaded ? (count == 1 ? "conversation" : "conversations") : (count == 1 ? "message" : "messages")
-        return "\(place) \u{25BE} \u{00B7} \(count) \(noun) \u{00B7} \(unread) unread"
+        // Totals come from the same metadata request as the scope chips; only trust them for this query.
+        let known = chipCountsFor == chipScopeKey
+        return MailboxSubtitle.text(
+            place: scope.account ?? "All accounts",
+            total: known ? chipCounts[.all] : nil, unread: known ? chipCounts[.unread] : nil,
+            offline: offline, saved: rows.count)
     }
 
     private var syncState: (text: String, ok: Bool) {
@@ -655,8 +658,11 @@ struct MailboxView: View {
         .listRowBackground(Color.nmBackground)
     }
 
+    private var chipScopeKey: String { "\(scope.account ?? "")\u{1F}\(baseQuery)" }
+
     @MainActor private func loadChipCounts() async {
         guard !offline else { chipCounts = [:]; return }
+        let scopeKey = chipScopeKey
         let base = baseQuery
         let account = scope.account
         do {
@@ -665,8 +671,9 @@ struct MailboxView: View {
             let response = try MailServer.decode(MailCounts.Response.self, from: data)
             guard !Task.isCancelled else { return }
             chipCounts = MailCounts.chipTotals(response)
+            chipCountsFor = scopeKey
         } catch {
-            if !Task.isCancelled { chipCounts = [:] }
+            if !Task.isCancelled { chipCounts = [:]; chipCountsFor = "" }
         }
     }
 

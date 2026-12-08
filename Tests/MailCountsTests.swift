@@ -38,3 +38,27 @@ final class MailCountsTests: XCTestCase {
         XCTAssertEqual(MailCounts.unreadByQuery(response, queries: ["tag:a", "tag:b"]), ["tag:a": 3])
     }
 }
+
+final class MailboxSubtitleTests: XCTestCase {
+    func testShowsTotalsNotLoadedRows() {
+        XCTAssertEqual(
+            MailboxSubtitle.text(place: "All accounts", total: 1204, unread: 12, offline: false, saved: 50),
+            "All accounts \u{25BE} \u{00B7} 1204 messages \u{00B7} 12 unread")
+        XCTAssertEqual(
+            MailboxSubtitle.text(place: "Work", total: 1, unread: 0, offline: false, saved: 1),
+            "Work \u{25BE} \u{00B7} 1 message \u{00B7} 0 unread")
+    }
+
+    func testUnknownTotalsShowNoNumbers() {
+        XCTAssertEqual(MailboxSubtitle.text(place: "Work", total: nil, unread: nil, offline: false, saved: 50), "Work \u{25BE}")
+        XCTAssertEqual(
+            MailboxSubtitle.text(place: "Work", total: 9, unread: nil, offline: false, saved: 50),
+            "Work \u{25BE} \u{00B7} 9 messages")
+    }
+
+    func testOfflineLabelsSavedMail() {
+        XCTAssertEqual(
+            MailboxSubtitle.text(place: "Work", total: 9, unread: 1, offline: true, saved: 12),
+            "Work \u{25BE} \u{00B7} 12 saved")
+    }
+}
