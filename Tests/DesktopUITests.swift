@@ -26,3 +26,19 @@ final class DesktopUITests: XCTestCase {
         XCTAssertEqual(groups.map { $0.items.map { $0.0 } }, [[1, 2], [3, 4], [5]])
     }
 }
+
+final class TriStateTests: XCTestCase {
+    func testComputesOffOnMixed() {
+        let sets: [Set<String>] = [["a", "b"], ["a"], []]
+        XCTAssertEqual(TriState.compute(tag: "a", in: sets), .mixed)
+        XCTAssertEqual(TriState.compute(tag: "z", in: sets), .off)
+        XCTAssertEqual(TriState.compute(tag: "a", in: [["a"], ["a", "b"]]), .on)
+        XCTAssertEqual(TriState.compute(tag: "a", in: []), .off)
+    }
+
+    func testTapTogglesMixedToOn() {
+        XCTAssertEqual(TriState.mixed.toggled, .on)
+        XCTAssertEqual(TriState.on.toggled, .off)
+        XCTAssertEqual(TriState.off.toggled, .on)
+    }
+}

@@ -12,6 +12,13 @@ struct NotMuchRustIOSApp: App {
             InboxView()
                 .tint(AccentChoice(stored: accent).color)
                 .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
+                .onChange(of: accent, initial: true) { _, value in
+                    // UIKit-hosted chrome (alerts, dialogs, tab bar, toggles) follows the window tint.
+                    let color = UIColor(AccentChoice(stored: value).color)
+                    for scene in UIApplication.shared.connectedScenes {
+                        for window in (scene as? UIWindowScene)?.windows ?? [] { window.tintColor = color }
+                    }
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {

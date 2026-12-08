@@ -150,6 +150,7 @@ struct SmartFolderEditorView: View {
                     folders.append(saved)
                 }
             }
+            .nmSheetChrome()
         }
         .sheet(item: $conflict) { conflict in
             SmartFolderConflictView(
@@ -157,6 +158,7 @@ struct SmartFolderEditorView: View {
                 onAdopt: { adopt(conflict.current, keepingEdits: false) },
                 onReapply: { adopt(conflict.current, keepingEdits: true) }
             )
+            .nmSheetChrome()
         }
     }
 
@@ -263,6 +265,7 @@ private struct SmartFolderForm: View {
                 }
                 if let problem { Text(problem).foregroundStyle(.orange) }
             }
+            .nmScreenBackground()
             .navigationTitle(draft.name.isEmpty ? "New smart folder" : "Edit smart folder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -321,6 +324,7 @@ private struct SmartFolderConflictView: View {
                     Button("Keep editing", role: .cancel) { dismiss() }
                 }
             }
+            .nmScreenBackground()
             .navigationTitle("Smart folders changed")
             .navigationBarTitleDisplayMode(.inline)
         }

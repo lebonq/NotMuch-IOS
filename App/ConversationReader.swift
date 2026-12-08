@@ -139,6 +139,7 @@ struct ConversationReader: View {
                     hasUnsubscribe: target.details.hasUnsubscribe == true, onSessionExpired: onSessionExpired,
                     summary: target.summary, details: target.details, onOpenMessage: onOpenMessage
                 )
+                .nmSheetChrome()
             }
         }
         .sheet(isPresented: $moving) {
@@ -147,6 +148,7 @@ struct ConversationReader: View {
                     server: server, messageID: target.id, subject: target.summary.subject,
                     onSessionExpired: onSessionExpired, onFinished: { Task { await load() } }
                 )
+                .nmSheetChrome()
             }
         }
         .sheet(isPresented: $labelling) {
@@ -162,11 +164,13 @@ struct ConversationReader: View {
                     }
                 )
                 .presentationDetents([.medium, .large])
+                .nmSheetChrome()
                 .task { await loadMailboxLabels() }
             }
         }
         .sheet(item: $sourcePreview) { file in
             AttachmentPreview(file: file)
+                .nmSheetChrome()
         }
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
@@ -556,6 +560,7 @@ private struct ReaderCard: View {
         }
         .sheet(item: $preview) { file in
             AttachmentPreview(file: file)
+                .nmSheetChrome()
         }
         .onChange(of: find.query) { _, _ in reportTextFind() }
         .onChange(of: find.current) { _, _ in reportTextFind() }

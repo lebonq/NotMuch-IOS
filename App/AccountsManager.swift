@@ -242,6 +242,7 @@ struct AccountsManager: View {
                     reload: { await reload() }, onChange: onChange, onSessionExpired: onSessionExpired
                 )
             }
+            .nmSheetChrome()
         }
         .task { await reload() }
         .refreshable { await reload() }
@@ -412,6 +413,7 @@ private struct AccountCreateView: View {
             if let error { Text(error).foregroundStyle(.red) }
             AccountFormSections(draft: $draft, catalog: catalog, isNew: true, editable: true)
         }
+        .nmScreenBackground()
         .navigationTitle("New account")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -508,6 +510,7 @@ private struct AccountDetailView: View {
                 }
             }
         }
+        .nmScreenBackground()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Remove \(name)?", isPresented: $confirmRemoval, titleVisibility: .visible) {

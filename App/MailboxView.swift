@@ -95,6 +95,8 @@ struct MailboxView: View {
         return nil
     }
 
+    @AppStorage(AccentChoice.storageKey) private var accentStored = AccentChoice.default.rawValue
+
     private var durable: Bool { capabilities?.features.contains("durable_operations") == true }
 
     var body: some View {
@@ -120,11 +122,13 @@ struct MailboxView: View {
             .tabItem { Label("Settings", systemImage: "gearshape") }
             .tag(MailTab.settings)
         }
+        .tint(AccentChoice(stored: accentStored).color)
         .onChange(of: searchRouter.pending) { _, query in
             if query != nil { tab = .search }
         }
         .sheet(item: $composer) { target in
             ComposeView(server: server, target: target, accounts: accounts, onSessionExpired: onSessionExpired)
+                .nmSheetChrome()
         }
         .confirmationDialog(
             Self.disconnectQuestion(journal.entries.count), isPresented: $confirmDisconnect, titleVisibility: .visible
@@ -141,6 +145,7 @@ struct MailboxView: View {
                 onSessionExpired: onSessionExpired,
                 onFinished: { Task { await load(reset: true, preservePages: true) } }
             )
+            .nmSheetChrome()
         }
         .task {
             journal.bind(origin: server.origin)
@@ -396,6 +401,7 @@ struct MailboxView: View {
         .environment(\.defaultMinListHeaderHeight, 0)
         .environment(\.defaultMinListRowHeight, 1)
         .nmScreenBackground()
+        .nmClearsTabBar()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openedMessage) { message in
@@ -465,6 +471,7 @@ struct MailboxView: View {
                 onStatus: { syncStatus = $0 }, onSessionExpired: onSessionExpired
             )
             .presentationDetents([.medium, .large])
+            .nmSheetChrome()
         }
         .sheet(isPresented: $showLabels) {
             if let labels {
@@ -472,6 +479,7 @@ struct MailboxView: View {
                     let ids = selectedIDs
                     Task { await mutate(path: ["tags"], ids: ids, add: add, remove: remove) }
                 }
+                .nmSheetChrome()
             }
         }
         .refreshable {

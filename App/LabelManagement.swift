@@ -497,6 +497,7 @@ private struct RenameLabelView: View {
                 }
             }
         }
+        .nmScreenBackground()
         .navigationTitle("Rename label")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(busy)

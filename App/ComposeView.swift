@@ -152,6 +152,7 @@ struct ComposeView: View {
                         Task { await send() }
                     }
                 )
+                .nmSheetChrome()
             }
             .confirmationDialog("Discard this draft?", isPresented: $discard, titleVisibility: .visible) {
                 Button("Discard Draft", role: .destructive) {

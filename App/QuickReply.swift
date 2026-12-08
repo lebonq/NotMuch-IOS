@@ -99,6 +99,7 @@ struct QuickReplyBar: View {
                     if let draft { Task { await deliver(draft, preflight) } }
                 }
             )
+            .nmSheetChrome()
         }
     }
 

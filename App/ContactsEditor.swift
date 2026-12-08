@@ -255,14 +255,17 @@ struct ContactsEditor: View {
         .task { await load() }
         .sheet(item: $entryTarget) { target in
             EntryEditor(target: target) { entry in apply(entry, at: target.index) }
+                .nmSheetChrome()
         }
         .sheet(item: $groupTarget) { target in
             GroupEditor(target: target, existing: Set(book?.groups.keys.map { $0 } ?? [])) { name, members in
                 apply(group: name, members: members, replacing: target.name)
             }
+            .nmSheetChrome()
         }
         .sheet(isPresented: $showImport) {
             ContactImportView(server: server, version: version, onSessionExpired: onSessionExpired) { await load() }
+                .nmSheetChrome()
         }
     }
 
@@ -554,6 +557,7 @@ private struct EntryEditor: View {
                         .autocorrectionDisabled()
                 } header: { Text("Additional emails") } footer: { Text("One address per line.") }
             }
+            .nmScreenBackground()
             .navigationTitle(target.index == nil ? "New contact" : "Edit contact")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -607,6 +611,7 @@ private struct GroupEditor: View {
                         .autocorrectionDisabled()
                 } header: { Text("Member emails") } footer: { Text("One address per line.") }
             }
+            .nmScreenBackground()
             .navigationTitle(target.name == nil ? "New group" : "Edit group")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -648,6 +653,7 @@ private struct ContactImportView: View {
                 if let error { Text(error).foregroundStyle(.red) }
                 if let preview { reviewSection(preview) } else { sourceSection }
             }
+            .nmScreenBackground()
             .navigationTitle("Import contacts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }

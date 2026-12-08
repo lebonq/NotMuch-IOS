@@ -199,6 +199,7 @@ struct SearchView: View {
             .environment(\.defaultMinListHeaderHeight, 0)
             .environment(\.defaultMinListRowHeight, 1)
             .nmScreenBackground()
+            .nmClearsTabBar()
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

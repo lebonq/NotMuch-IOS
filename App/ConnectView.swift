@@ -51,7 +51,7 @@ struct ConnectView: View {
             ScrollView {
                 if let paired { ready(paired) } else { pairStep }
             }
-            .background(Color.nmBackground)
+            .nmScreenBackground()
             .scrollDismissesKeyboard(.interactively)
             .navigationBarTitleDisplayMode(.inline)
         }
@@ -66,6 +66,7 @@ struct ConnectView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Cancel") { scanning = false } }
             }
+            .nmSheetChrome()
         }
     }
 

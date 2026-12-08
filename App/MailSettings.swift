@@ -272,6 +272,7 @@ struct MailSettings: View {
         .onChange(of: listStart) { _, _ in rebuildBackup() }
         .onChange(of: composition) { _, _ in Task { await saveComposition() } }
         .nmScreenBackground()
+        .nmClearsTabBar()
         .listSectionSpacing(.compact)
         .environment(\.defaultMinListRowHeight, 38)
         .font(.system(size: 15))

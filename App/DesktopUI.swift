@@ -20,18 +20,20 @@ extension Color {
     static let nmStatusBar = Color("NMStatusBar")
 }
 
+/// Small bold caps title above a group of rows; 14pt leading inset like the rows.
 struct SectionHeader: View {
     let title: String
     init(_ title: String) { self.title = title }
 
     var body: some View {
         Text(title.uppercased())
-            .font(.system(size: 11, weight: .semibold))
-            .tracking(0.6)
-            .foregroundStyle(Color.nmFaint)
+            .font(.system(size: 12, weight: .bold))
+            .tracking(0.5)
+            .foregroundStyle(Color.nmMuted)
             .padding(.top, 8)
             .padding(.bottom, 3)
-            .padding(.horizontal, 14)
+            .padding(.leading, 14)
+            .padding(.trailing, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
