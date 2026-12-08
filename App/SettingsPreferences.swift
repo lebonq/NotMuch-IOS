@@ -42,34 +42,6 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - List start
-
-/// Where the mail list opens (`@AppStorage("list-start")`).
-enum ListStart: Equatable {
-    case inbox
-    case lastSearch
-    case smartFolder(String)
-
-    static let storageKey = "list-start"
-    static let lastSearchQueryKey = "last-search-query"
-    private static let folderPrefix = "smart-folder:"
-
-    init(stored: String) {
-        if stored == "last-search" { self = .lastSearch }
-        else if stored.hasPrefix(Self.folderPrefix), stored.count > Self.folderPrefix.count {
-            self = .smartFolder(String(stored.dropFirst(Self.folderPrefix.count)))
-        } else { self = .inbox }
-    }
-
-    var stored: String {
-        switch self {
-        case .inbox: return "inbox"
-        case .lastSearch: return "last-search"
-        case .smartFolder(let name): return Self.folderPrefix + name
-        }
-    }
-}
-
 // MARK: - Composition preferences
 
 /// Composition settings with the server defaults applied. Read by the compose screens;

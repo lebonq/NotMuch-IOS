@@ -112,7 +112,21 @@ enum ListStart: Equatable {
 
     static let defaultsKey = "list-start"
     static let lastSearchKey = "last-search-query"
+    static let storageKey = defaultsKey
+    static let lastSearchQueryKey = lastSearchKey
     static let inboxQuery = "tag:inbox"
+    private static let folderPrefix = "smart-folder:"
+
+    init(stored: String) { self = Self.parse(stored) }
+
+    /// The `list-start` value that round-trips through `parse`.
+    var stored: String {
+        switch self {
+        case .inbox: return "inbox"
+        case .lastSearch: return "last-search"
+        case .smartFolder(let name): return Self.folderPrefix + name
+        }
+    }
 
     /// Unknown or empty values mean the inbox.
     static func parse(_ raw: String?) -> ListStart {
