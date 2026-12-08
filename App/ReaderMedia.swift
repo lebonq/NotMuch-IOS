@@ -288,7 +288,7 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         private var userZoom: CGFloat = 1
         private var pinchStart: CGFloat = 1
         private var documentReady = false
-        private var wantedFind: (query: String, index: Int) = (, 0)
+        private var wantedFind: (query: String, index: Int) = ("", 0)
         private var appliedFind: (query: String, index: Int)?
         var onHeight: (CGFloat) -> Void
         var onLoaded: () -> Void
