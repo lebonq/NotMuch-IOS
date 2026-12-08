@@ -262,6 +262,10 @@ final class ScreenshotTests: XCTestCase {
             guard tap(app.navigationBars["Edit contact"].buttons["Cancel"]),
                   tap(app.buttons["Add"]), tap(app.buttons["Add group"]) else { return }
             capture("\(theme)-contactGroupEditor", when: app.navigationBars["New group"])
+            if tap(app.buttons["Add people from contacts"]) {
+                capture("\(theme)-contactPicker", when: app.navigationBars["Add people"])
+                _ = tap(app.navigationBars["Add people"].buttons.element(boundBy: 0))
+            }
             guard tap(app.navigationBars["New group"].buttons["Cancel"]),
                   tap(app.buttons["Import"], scrolling: app) else { return }
             capture("\(theme)-contactImport", when: app.navigationBars["Import contacts"])

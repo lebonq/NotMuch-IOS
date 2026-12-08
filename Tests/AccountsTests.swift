@@ -75,4 +75,27 @@ final class AccountsTests: XCTestCase {
         XCTAssertEqual(body.count, 1)
         XCTAssertEqual(body["confirm_cleanup"] as? Bool, true)
     }
+
+    func testCreateRequiresValidNameAndAddress() {
+        var draft = AccountDraft()
+        XCTAssertFalse(draft.canCreate(permittedAddresses: []))
+        draft.name = "   "
+        XCTAssertFalse(draft.canCreate(permittedAddresses: []))
+        draft.name = "work/mail"
+        XCTAssertFalse(draft.canCreate(permittedAddresses: []))
+        draft.name = "work_mail"
+        XCTAssertTrue(draft.canCreate(permittedAddresses: []))
+        XCTAssertTrue(draft.canCreate(permittedAddresses: ["me@example.test"]))
+        XCTAssertFalse(draft.canCreate(permittedAddresses: ["not an address"]))
+        XCTAssertFalse(draft.canCreate(permittedAddresses: ["me@example.test", "broken@"]))
+    }
+
+    func testAddressShapeCheck() {
+        XCTAssertTrue(AccountDraft.looksLikeAddress(" me@example.test "))
+        XCTAssertFalse(AccountDraft.looksLikeAddress("me@@example.test"))
+        XCTAssertFalse(AccountDraft.looksLikeAddress("@example.test"))
+        XCTAssertFalse(AccountDraft.looksLikeAddress("me@localhost"))
+        XCTAssertFalse(AccountDraft.looksLikeAddress("me@example."))
+        XCTAssertFalse(AccountDraft.looksLikeAddress(""))
+    }
 }
