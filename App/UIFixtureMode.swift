@@ -42,10 +42,16 @@ final class UIFixtureProtocol: URLProtocol {
         guard let url = request.url else { return }
         let path = url.path.hasPrefix("/api/v1") ? String(url.path.dropFirst(7)) : url.path
         let entry = UIFixtureMode.route(method: request.httpMethod ?? "GET", path: path)
+        // `"unreachable": true` fails like a lost connection, so offline states can be captured.
+        if entry?["unreachable"] as? Bool == true {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         var headers = ["X-Db-Revision": UIFixtureMode.document?["revision"] as? String ?? "fixture:1"]
         for (name, value) in entry?["headers"] as? [String: String] ?? [:] { headers[name] = value }
         let body: Data
-        var status = 200
+        // `"status"` answers with that HTTP status, for server error states.
+        var status = entry?["status"] as? Int ?? 200
         if entry?["sse"] as? Bool == true {
             headers["Content-Type"] = "text/event-stream"
             body = Data()

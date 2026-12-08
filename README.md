@@ -95,11 +95,15 @@ gh workflow run test-ios.yml --ref <branch> -f screens=keyboard   # typed-input 
 gh workflow run test-ios.yml --ref <branch> -f screens=search     # Search only
 ```
 
-The features set covers saved searches, Search results and suggestions, expanded
-reader recipients, plain-text reading, move confirmation, notification settings,
+The features set covers saved searches, Search results, suggestions (`tag:`, `from:`,
+`to:`, a typed prefix, a label after another term), Save as folder, empty, error and
+offline searches, expanded reader recipients, plain-text reading, a reply, the send and
+discard confirmations, the Insert menu, move confirmation, notification settings,
 offline changes, and editors for accounts, contacts, groups, labels and smart folders.
 The keyboard set types into Search, Compose recipients, and label filters or creation
 fields. It waits for the relevant suggestions or action with the software keyboard open.
+Empty, error and offline searches change the fixture in the test (`"status"` and
+`"unreachable": true` are fixture-only route keys).
 
 To capture the PWA with the same data and pair the two sets
 side by side, run:

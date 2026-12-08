@@ -8,6 +8,10 @@ final class ScreenshotTests: XCTestCase {
         case inbox, mailboxes, reader, labels, compose, outbox, settings
         case details, move, labelManager, labelFilter, smartFolders, contacts, accounts, movesReview
         case search, labelPicker, offline, connect, newsletter, attachments
+        case searchFromPrefix, searchEmpty, searchError, searchOffline, composeReply, composeDialogs
+
+        /// Search states whose fixture leaves the inbox empty or failing.
+        var startsWithoutInbox: Bool { [.searchEmpty, .searchError, .searchOffline].contains(self) }
     }
 
     override func setUp() {
@@ -37,9 +41,15 @@ final class ScreenshotTests: XCTestCase {
     func testConnect() throws { try captureBothThemes(.connect) }
     func testNewsletter() throws { try captureBothThemes(.newsletter) }
     func testAttachments() throws { try captureBothThemes(.attachments) }
+    func testSearchFromPrefix() throws { try captureBothThemes(.searchFromPrefix) }
+    func testSearchEmpty() throws { try captureBothThemes(.searchEmpty) }
+    func testSearchError() throws { try captureBothThemes(.searchError) }
+    func testSearchOffline() throws { try captureBothThemes(.searchOffline) }
+    func testComposeReply() throws { try captureBothThemes(.composeReply) }
+    func testComposeDialogs() throws { try captureBothThemes(.composeDialogs) }
 
     private func captureBothThemes(_ screen: Screen) throws {
-        let fixtures = try fixtureText(plainReader: screen == .reader)
+        let fixtures = try fixtureText(for: screen)
         for theme in ["light", "dark"] {
             do {
                 try XCTContext.runActivity(named: "\(theme)-\(screen.rawValue)") { _ in
@@ -51,11 +61,17 @@ final class ScreenshotTests: XCTestCase {
                     defer { app.terminate() }
                     if screen == .connect {
                         XCTAssertTrue(app.buttons["Pair and show mail"].waitForExistence(timeout: 15), "Connect screen did not show")
+                    } else if screen.startsWithoutInbox {
+                        XCTAssertTrue(app.tabBars.buttons["Search"].waitForExistence(timeout: 15), "App did not start")
                     } else {
                         XCTAssertTrue(element("Studio North", in: app).waitForExistence(timeout: 15), "Inbox did not load")
                     }
                     if screen == .search {
                         captureSearch(in: app, theme: theme)
+                    } else if [.searchFromPrefix, .searchEmpty, .searchError, .searchOffline].contains(screen) {
+                        captureSearchVariant(screen, in: app, theme: theme)
+                    } else if screen == .composeDialogs {
+                        captureComposeDialogs(in: app, theme: theme)
                     } else {
                         try open(screen, in: app)
                         if screen == .labelFilter {
@@ -120,8 +136,13 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(app.textViews["Message body"].waitForExistence(timeout: 10))
         case .connect:
             XCTAssertTrue(app.textFields["Server address"].waitForExistence(timeout: 5))
-        case .search:
-            preconditionFailure("Search states share a capture session")
+        case .search, .searchFromPrefix, .searchEmpty, .searchError, .searchOffline, .composeDialogs:
+            preconditionFailure("These states have their own capture session")
+        case .composeReply:
+            row("Studio North", in: app).tap()
+            XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
+            XCTAssertTrue(tap(app.buttons["Reply"].firstMatch), "Reply button missing")
+            XCTAssertTrue(app.textViews["Message body"].waitForExistence(timeout: 10), "Reply composer did not open")
         case .labelPicker:
             row("Studio North", in: app).tap()
             XCTAssertTrue(element("Thanks! I prefer the second option.", in: app).waitForExistence(timeout: 10))
@@ -184,6 +205,12 @@ final class ScreenshotTests: XCTestCase {
         case .outbox:
             capture("\(theme)-draftsOutbox")
         case .compose:
+            // Match the suggestion by address: the inbox row behind the sheet also starts with the name.
+            if type("stu", into: app.textFields["compose-recipient-To"], in: app) {
+                let suggestion = button(containing: "studio@example.test", in: app)
+                capture("\(theme)-composeToSuggestions", when: suggestion)
+                tap(suggestion)
+            }
             guard tap(app.buttons["Cc/Bcc"]) else { return }
             let cc = app.textFields["compose-recipient-Cc"]
             capture("\(theme)-composeCopyFields", when: app.textFields["compose-recipient-Bcc"])
@@ -299,6 +326,17 @@ final class ScreenshotTests: XCTestCase {
             capture("\(theme)-\(screen)")
         }
 
+        // A typed label prefix, and a label token after another term.
+        let refined = [
+            ("searchTagPrefix", "tag:pro", "LABELS · 1"),
+            ("searchCombined", "from:camille@example.test tag:", "LABELS · 6"),
+        ]
+        for (screen, query, heading) in refined {
+            resetSearch(in: app)
+            guard type(query, into: field, in: app) else { continue }
+            capture("\(theme)-\(screen)", when: app.staticTexts[heading])
+        }
+
         // Finish the tag token before submitting so the results replace suggestions.
         resetSearch(in: app)
         guard tap(field) else { return }
@@ -308,6 +346,81 @@ final class ScreenshotTests: XCTestCase {
             return
         }
         capture("\(theme)-search")
+
+        guard tap(app.buttons["Save as folder"]) else { return }
+        capture("\(theme)-searchSaveFolder", when: app.alerts["Save as folder"].textFields.firstMatch)
+    }
+
+    /// Search states that need their own fixture: a typed sender prefix, no results, a server
+    /// error and no connection.
+    private func captureSearchVariant(_ screen: Screen, in app: XCUIApplication, theme: String) {
+        app.tabBars.buttons["Search"].tap()
+        let field = app.textFields["Notmuch query"]
+        guard field.waitForExistence(timeout: 10) else {
+            XCTFail("Search query field missing")
+            return
+        }
+        let name = "\(theme)-\(screen.rawValue)"
+        switch screen {
+        case .searchFromPrefix:
+            guard type("from:cam", into: field, in: app) else { return }
+            guard app.staticTexts["CONTACTS · 1"].waitForExistence(timeout: 5) else {
+                XCTFail("Address book match missing for from:cam")
+                return
+            }
+            capture(name, when: app.staticTexts["RECEIVED FROM · 1"])
+        case .searchEmpty:
+            guard type("tag:archive-2019 \n", into: field, in: app) else { return }
+            captureSettled(name, showing: "No messages", in: app)
+        case .searchError:
+            guard type("frm:camille \n", into: field, in: app) else { return }
+            captureSettled(name, showing: "check the query syntax", in: app)
+        case .searchOffline:
+            guard type("tag:project \n", into: field, in: app) else { return }
+            // Both offline messages mention mail saved "on this iPhone".
+            captureSettled(name, showing: "on this iPhone", in: app)
+        default:
+            XCTFail("\(screen) is not a search variant")
+        }
+    }
+
+    /// The Mail tab shows the same empty, error or offline state from the same fixture, so its
+    /// hidden copy may match first: wait for the text to exist, let the view settle, then capture.
+    private func captureSettled(_ name: String, showing text: String, in app: XCUIApplication) {
+        guard element(text, in: app).waitForExistence(timeout: 10) else {
+            XCTFail("Could not see \"\(text)\" for \(name)")
+            return
+        }
+        Thread.sleep(forTimeInterval: 1)
+        capture(name)
+    }
+
+    /// Compose confirmations and the Insert menu, from a new message.
+    private func captureComposeDialogs(in app: XCUIApplication, theme: String) {
+        guard tap(app.buttons["Compose"]), app.textViews["Message body"].waitForExistence(timeout: 10) else {
+            XCTFail("Composer did not open")
+            return
+        }
+        if tap(app.buttons["Review & Send"]) {
+            capture("\(theme)-composeSendReview", when: app.buttons["Send"])
+            dismissDialog(in: app)
+        }
+        if tap(app.buttons["Discard draft"], scrolling: app) {
+            capture("\(theme)-composeDiscard", when: app.buttons["Discard Draft"])
+            dismissDialog(in: app)
+        }
+        guard tap(app.buttons["Insert"], scrolling: app) else { return }
+        capture("\(theme)-composeInsert", when: app.buttons["Meeting follow-up"])
+    }
+
+    /// Closes a confirmation dialog: with its Cancel button, or by tapping outside when it shows as a popover.
+    private func dismissDialog(in app: XCUIApplication) {
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.waitForExistence(timeout: 2), cancel.isHittable {
+            cancel.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        }
     }
 
     private func resetSearch(in app: XCUIApplication) {
@@ -360,21 +473,52 @@ final class ScreenshotTests: XCTestCase {
         add(attachment)
     }
 
-    private func fixtureText(plainReader: Bool) throws -> String {
+    private func fixtureText(for screen: Screen) throws -> String {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mail", withExtension: "json"),
                                 "UITests/Fixtures/mail.json is missing from the test bundle")
         let data = try Data(contentsOf: url)
-        guard plainReader else { return String(decoding: data, as: UTF8.self) }
-        // Keep the newsletter formatted while the reader walkthrough shows the plain-text view.
         var fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         var routes = try XCTUnwrap(fixture["routes"] as? [String: [String: Any]])
-        var route = try XCTUnwrap(routes["GET /preferences"])
-        var preferences = try XCTUnwrap(route["json"] as? [String: Any])
-        var reader = try XCTUnwrap(preferences["reader"] as? [String: Any])
-        reader["prefer_text"] = true
-        preferences["reader"] = reader
-        route["json"] = preferences
-        routes["GET /preferences"] = route
+        switch screen {
+        case .reader:
+            // Keep the newsletter formatted while the reader walkthrough shows the plain-text view.
+            var route = try XCTUnwrap(routes["GET /preferences"])
+            var preferences = try XCTUnwrap(route["json"] as? [String: Any])
+            var reader = try XCTUnwrap(preferences["reader"] as? [String: Any])
+            reader["prefer_text"] = true
+            preferences["reader"] = reader
+            route["json"] = preferences
+            routes["GET /preferences"] = route
+        case .searchFromPrefix:
+            // The server filters correspondents by the typed text; the fixture answers one list,
+            // so keep what matches "cam" and add a sender that is not in the address book.
+            let response = try XCTUnwrap(routes["POST /correspondents"]?["json"] as? [String: Any])
+            let all = try XCTUnwrap(response["correspondents"] as? [[String: Any]])
+            let matching = all.filter { row in
+                ["name", "address"].contains { (row[$0] as? String)?.lowercased().contains("cam") == true }
+            }
+            let library: [String: Any] = [
+                "name": "Campus Library", "address": "library@campus.example.test", "count": 3, "last": 1794800000,
+            ]
+            routes["POST /correspondents"] = ["json": ["correspondents": matching + [library]]]
+        case .searchEmpty:
+            var route = try XCTUnwrap(routes["GET /search"])
+            var page = try XCTUnwrap(route["json"] as? [String: Any])
+            page["total"] = 0
+            page["matched"] = 0
+            for key in ["slots", "messages", "thread_stats"] { page[key] = [Any]() }
+            route["json"] = page
+            routes["GET /search"] = route
+        case .searchError:
+            routes["GET /search"] = [
+                "status": 400,
+                "json": ["error": "Unable to run this search; check the query syntax."],
+            ]
+        case .searchOffline:
+            routes["GET /search"] = ["unreachable": true]
+        default:
+            return String(decoding: data, as: UTF8.self)
+        }
         fixture["routes"] = routes
         return String(decoding: try JSONSerialization.data(withJSONObject: fixture), as: UTF8.self)
     }

@@ -59,9 +59,9 @@ jobs:
         run: |
           suite=NotMuchRustIOSUITests
           case "$SCREENS" in
-            features) screens=(Accounts Compose Contacts LabelFilter LabelManager LabelPicker Move Offline Reader Search Settings SmartFolders) ;;
-            keyboard) screens=(Compose LabelFilter LabelPicker Search) ;;
-            search) screens=(Search) ;;
+            features) screens=(Accounts Compose ComposeDialogs ComposeReply Contacts LabelFilter LabelManager LabelPicker Move Offline Reader Search SearchEmpty SearchError SearchFromPrefix SearchOffline Settings SmartFolders) ;;
+            keyboard) screens=(Compose LabelFilter LabelPicker Search SearchFromPrefix) ;;
+            search) screens=(Search SearchEmpty SearchError SearchFromPrefix SearchOffline) ;;
             *) screens=() ;;
           esac
           tests=("-only-testing:$suite")
