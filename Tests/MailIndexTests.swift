@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import NotMuchRustIOS
@@ -64,4 +65,36 @@ final class MailIndexTests: XCTestCase {
         XCTAssertEqual(cleared.mode, .off)
         XCTAssertEqual(cleared.saved, 0)
     }
+    func testHundredThousandSummaryStorageAndOldestPage() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let index = MailIndex(root: root)
+        let total = 100_000
+        let formatter = ISO8601DateFormatter()
+        for offset in stride(from: 0, to: total, by: 200) {
+            let entries = (offset..<offset + 200).map { number in
+                row(String(format: "%06d", number),
+                    date: formatter.string(from: Date(timeIntervalSince1970: Double(number))))
+            }.joined(separator: ",")
+            let nextID = String(format: "%06d", offset + 199)
+            let next = offset + 200 < total ? #""\#(nextID)""# : "null"
+            let reply = try wire("""
+                {"status":"page","store":"fixture","cursor":"start","total":\(total),
+                 "next":\(next),"messages":[\(entries)]}
+                """)
+            let checkpoint = try await index.checkpoint(server)
+            _ = try await index.apply(reply, server: server, expected: checkpoint)
+        }
+        let status = try await index.status(server)
+        XCTAssertEqual(status.saved, total)
+        let oldest = try await index.page(server, scope: SearchScope(query: "*"), offset: total - 1, limit: 1, edits: [])
+        XCTAssertEqual(oldest?.rows.map(\.id), ["000000"])
+        var memory = rusage()
+        XCTAssertEqual(getrusage(RUSAGE_SELF, &memory), 0)
+        print("OfflineMailPerformance count=\(status.saved) storage_bytes=\(status.bytes) peak_rss_bytes=\(memory.ru_maxrss)")
+        let cleared = try await index.setMode(.off, server: server)
+        XCTAssertEqual(cleared.saved, 0)
+        XCTAssertLessThan(cleared.bytes, status.bytes)
+    }
+
 }
