@@ -24,8 +24,8 @@ struct OfflineSettingsView: View {
 
     var body: some View {
         List {
+            Section("Storage") { storageBlock }
             Section {
-                LabeledContent("List storage", value: mb(Double(status.bytes)))
                 LabeledContent("Messages saved", value: status.saved.formatted())
                 if status.rebuilding {
                     ProgressView(value: Double(status.downloaded), total: Double(max(1, status.total))) {
@@ -98,8 +98,6 @@ struct OfflineSettingsView: View {
                     }
                 }
                 .disabled(policy.window == .recent)
-                LabeledContent("Content storage", value: ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .file))
-                LabeledContent("Conversations saved", value: usage.count.formatted())
                 Text(statusText).font(.footnote).foregroundStyle(content.error == nil ? Color.nmMuted : Color.red)
                 if content.running {
                     ProgressView(value: Double(content.done), total: Double(max(content.total, 1)))
@@ -144,6 +142,44 @@ struct OfflineSettingsView: View {
             Button("Turn Off and Clear List", role: .destructive) { set(.off) }
         } message: {
             Text("Pending edits are kept on this iPhone.")
+        }
+    }
+
+    private var storageBlock: some View {
+        let list = Double(status.bytes)
+        let saved = Double(usage.bytes)
+        let limit = max(Double(policy.maxBytes), list + saved, 1)
+        func size(_ bytes: Double) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(size(list + saved)).font(.system(size: 32, weight: .semibold))
+                Text("of \(size(limit)) limit").font(.footnote).foregroundStyle(Color.nmMuted)
+            }
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    Rectangle().fill(Color.accentColor).frame(width: geo.size.width * CGFloat(saved / limit))
+                    Rectangle().fill(Color.orange).frame(width: geo.size.width * CGFloat(list / limit))
+                    Spacer(minLength: 0)
+                }
+                .background(Color.nmRaised)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+            }
+            .frame(height: 10)
+            HStack(spacing: 14) {
+                legend(Color.accentColor, (policy.includeAttachments ? "Mail and attachments " : "Conversations ") + size(saved))
+                legend(Color.orange, "List " + size(list))
+                legend(Color.nmRaised, "Free")
+            }
+            Text(usage.count == 1 ? "1 conversation" : "\(usage.count) conversations")
+                .font(.footnote).foregroundStyle(Color.nmMuted)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func legend(_ color: Color, _ label: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(label).font(.caption).foregroundStyle(Color.nmSecondary)
         }
     }
 
