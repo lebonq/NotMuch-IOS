@@ -555,8 +555,45 @@ private struct ReaderCard: View {
         .onChange(of: find.query) { _, _ in reportTextFind() }
         .onChange(of: find.current) { _, _ in reportTextFind() }
         .onChange(of: findActive) { _, _ in reportTextFind() }
-        .task(id: expanded) {
-            guard expanded, !message.details.attachments.isEmpty else { return }
+    }
+
+    @ViewBuilder private var header: some View {
+        if expanded {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(sender).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.nmText).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(MailStyle.listDate(message.summary.date))
+                    .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(sender).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.nmText).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(MailStyle.listDate(message.summary.date))
+                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+                }
+                Text(message.foldedBody.replacingOccurrences(of: "\n", with: " "))
+                    .font(.system(size: 14)).foregroundStyle(Color.nmMuted).lineLimit(1)
+            }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 57, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+    }
+
+    private var expandedContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            recipients
+            if downloading { ProgressView("Opening attachment") }
+            if let downloadError { Text(downloadError).foregroundStyle(Color.nmError) }
+            if message.hasHtml, !offline, !preferText {
+                FormattedMessageView(
+                    server: server, id: message.id, onSessionExpired: onSessionExpired,
+                    find: find, findActive: findActive && expanded
+                )
             } else {
                 plainText
             }

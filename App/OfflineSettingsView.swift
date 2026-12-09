@@ -25,7 +25,7 @@ struct OfflineSettingsView: View {
                         Text("\(status.downloaded.formatted()) of \(status.total.formatted()) downloaded")
                     }
                     if status.downloaded > 0 {
-                        let estimate = Double(status.bytes) * Double(status.total) / Double(status.downloaded)
+                        let estimate = Double(status.bytes) * Double(status.total) / Double(status.saved + status.downloaded)
                         LabeledContent("Estimated list size", value: mb(estimate))
                     }
                 } else if sync.running && status.mode == .enabled {
