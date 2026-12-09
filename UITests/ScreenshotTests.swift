@@ -243,6 +243,8 @@ final class ScreenshotTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 1)
                 to.typeText(" stu")
                 let suggestion = button(containing: "studio@example.test", in: app)
+                // Contacts and mail history load after launch; the first launch can be slow.
+                _ = suggestion.waitForExistence(timeout: 25)
                 capture("\(theme)-composeToSuggestions", when: suggestion)
                 tap(suggestion)
             }

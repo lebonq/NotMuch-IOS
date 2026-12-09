@@ -72,7 +72,8 @@ struct GlassActionButton: View {
             Button(action: action) {
                 Image(systemName: systemImage)
                     .font(.title3.weight(.semibold))
-                    .frame(width: size, height: size)
+                    // The glass style pads its label by about 6.5pt a side; size the label so the whole button is `size`.
+                    .frame(width: size - 13, height: size - 13)
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.circle)
