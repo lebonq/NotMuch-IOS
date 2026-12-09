@@ -98,6 +98,19 @@ struct ComposeView: View {
                         Button("Open draft") { Task { await prepare() } }.padding(12)
                     }
                 }
+                // The suggestion card is drawn here, over the whole form, at the bottom edge of the
+                // active recipient row (reported by `SuggestionCardKey`), so taps reach it and it
+                // never moves the rows below or reaches the navigation bar.
+                .overlayPreferenceValue(SuggestionCardKey.self) { slot in
+                    GeometryReader { geo in
+                        if let slot {
+                            slot.card
+                                .frame(width: geo.size.width)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .offset(y: geo[slot.row].maxY)
+                        }
+                    }
+                }
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color.nmBackground.ignoresSafeArea())
@@ -599,17 +612,9 @@ struct ComposeView: View {
                 .accessibilityLabel(showCcBcc ? "Hide Cc and Bcc" : "Cc/Bcc")
             }
         }
-        // A zero-height strip on the row's bottom edge anchors the card directly under the row;
-        // the card overflows downward over Subject and never reaches the navigation bar.
-        .overlay(alignment: .bottom) {
-            if !sections.isEmpty {
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: 0)
-                    .overlay(alignment: .top) {
-                        suggestionCard(sections, input: input, binding: binding)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-            }
+        .anchorPreference(key: SuggestionCardKey.self, value: .bounds) { row in
+            sections.isEmpty ? nil : SuggestionCardSlot(
+                row: row, card: AnyView(suggestionCard(sections, input: input, binding: binding)))
         }
         .zIndex(activeRecipient == recipient ? 1 : 0)
     }
@@ -1267,5 +1272,18 @@ struct OutboxView: View {
                 if let review = try? await server.deliveryReview() { receipt = try? review.receipt() }
             }
         }
+    }
+}
+
+/// The active recipient row's bounds and its suggestion card, handed up to the form.
+struct SuggestionCardSlot {
+    let row: Anchor<CGRect>
+    let card: AnyView
+}
+
+struct SuggestionCardKey: PreferenceKey {
+    static var defaultValue: SuggestionCardSlot? { nil }
+    static func reduce(value: inout SuggestionCardSlot?, nextValue: () -> SuggestionCardSlot?) {
+        if let next = nextValue() { value = next }
     }
 }

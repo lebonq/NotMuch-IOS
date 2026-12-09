@@ -8,7 +8,7 @@ on:
       screens:
         description: Screens to capture after the unit tests
         type: choice
-        options: [all, features, keyboard, search]
+        options: [all, features, keyboard, search, fixes]
         default: all
 
 permissions:
@@ -17,7 +17,7 @@ permissions:
 jobs:
   test:
     runs-on: macos-26
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 40 || 20 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 80 || 20 }}
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
@@ -61,6 +61,7 @@ jobs:
           case "$SCREENS" in
             features) screens=(Accounts Compose ComposeDialogs ComposeReply Contacts LabelFilter LabelManager LabelPicker Move Notifications Offline Reader Search SearchEmpty SearchError SearchFromPrefix SearchOffline Settings SmartFolders Toast) ;;
             keyboard) screens=(Compose LabelFilter LabelPicker Search SearchFromPrefix) ;;
+            fixes) screens=(Compose Mailboxes Toast Inbox LabelManager Move Settings) ;;
             search) screens=(Search SearchEmpty SearchError SearchFromPrefix SearchOffline) ;;
             *) screens=() ;;
           esac

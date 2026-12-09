@@ -112,7 +112,7 @@ final class ScreenshotTests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
         case .mailboxes:
             app.buttons["Mailboxes and accounts"].tap()
-            XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
+            XCTAssertTrue(button(containing: "Projects", in: app).waitForExistence(timeout: 5))
         case .reader:
             row("Studio North", in: app).tap()
             XCTAssertTrue(element("Here are the first sketches for Thursday.", in: app).waitForExistence(timeout: 10))
