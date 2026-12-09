@@ -46,6 +46,8 @@ final class SearchQueryTests: XCTestCase {
         XCTAssertEqual(OperatorHint.suggestion(for: "form:camille")?.word, "from:camille")
         XCTAssertEqual(OperatorHint.suggestion(for: "tga:work")?.query, "tag:work")
         XCTAssertEqual(OperatorHint.suggestion(for: "frm:camille")?.word, "from:camille")
+        XCTAssertEqual(OperatorHint.suggestion(for: "frm:camille")?.typo, "frm:")
+        XCTAssertEqual(OperatorHint.suggestion(for: "tag:a -tga:b")?.fix, "-tag:")
         XCTAssertEqual(OperatorHint.suggestion(for: "tag:a -tga:b")?.query, "tag:a -tag:b")
     }
 

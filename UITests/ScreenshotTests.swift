@@ -440,7 +440,7 @@ final class ScreenshotTests: XCTestCase {
             captureSettled(name, showing: "No messages", in: app)
         case .searchError:
             guard type("frm:camille \n", into: field, in: app) else { return }
-            captureSettled(name, showing: "check the query syntax", in: app)
+            captureSettled(name, showing: "Did you mean", in: app)
         case .searchOffline:
             guard type("tag:project \n", into: field, in: app) else { return }
             // Results remembered from an earlier online search show under an offline banner;

@@ -39,6 +39,10 @@ enum OperatorHint {
         let word: String
         /// The whole query with that word corrected.
         let query: String
+        /// The mistyped operator as written, for example `frm:`.
+        var typo: String = ""
+        /// The corrected operator, for example `from:`.
+        var fix: String = ""
     }
 
     static let known: [String] = [
@@ -92,7 +96,7 @@ enum OperatorHint {
             let fixed = dash + match + text[colon...]
             var corrected = query
             corrected.replaceSubrange(word.range, with: fixed)
-            return Suggestion(word: fixed, query: corrected)
+            return Suggestion(word: fixed, query: corrected, typo: String(text[...colon]), fix: dash + match + ":")
         }
         return nil
     }
@@ -776,40 +780,88 @@ struct SearchView: View {
     }
 }
 
-/// Failed search: text on the panel colour, only the icon in the error colour, plus a tap to
-/// apply a corrected operator when the query looks mistyped.
+/// Failed search: a compact left-aligned card that names the problem, and, when the query looks
+/// mistyped, a "Did you mean" row (like a Recent row) that runs the corrected query.
 private struct SearchErrorCard: View {
     let message: String
     let hint: OperatorHint.Suggestion?
     let onApply: (String) -> Void
 
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(Color.nmError)
-                .accessibilityHidden(true)
-            Text("Search failed")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Color.nmText)
-            Text(message)
-                .font(.system(size: 14))
-                .foregroundStyle(Color.nmText)
-                .multilineTextAlignment(.center)
-            if let hint {
-                Button { onApply(hint.query) } label: {
-                    Text("Did you mean \(hint.word)?")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(minWidth: 140, minHeight: 44)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.nmError)
+                    .frame(width: 32, height: 32)
+                    .background(Color.nmError.opacity(0.14), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.nmText)
+                    Text(message)
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color.nmMuted)
                 }
-                .buttonStyle(NMPillButtonStyle(prominent: true))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+            if let hint {
+                Rectangle().fill(Color.nmDivider).frame(height: 1)
+                Text("Did you mean")
+                    .font(.system(size: 12, weight: .semibold))
+                    .tracking(0.5)
+                    .textCase(.uppercase)
+                    .foregroundStyle(Color.nmMuted)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                Button { onApply(hint.query) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 20)
+                        suggestionText(hint)
+                            .font(.system(size: 15, design: .monospaced))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.nmMuted)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Did you mean \(hint.query)?")
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(18)
-        .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.nmLine, lineWidth: 1))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.nmPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.nmLine, lineWidth: 1))
         .accessibilityElement(children: .contain)
+    }
+
+    private var title: String {
+        if let hint, !hint.typo.isEmpty { return "\u{201C}\(hint.typo)\u{201D} isn\u{2019}t a search operator" }
+        return "Search failed"
+    }
+
+    /// The corrected query with the fixed operator in the accent colour.
+    private func suggestionText(_ hint: OperatorHint.Suggestion) -> Text {
+        guard !hint.fix.isEmpty, let range = hint.query.range(of: hint.word) else {
+            return Text(hint.query).foregroundColor(Color.nmText)
+        }
+        let before = String(hint.query[..<range.lowerBound])
+        let rest = String(hint.word.dropFirst(hint.fix.count))
+        let after = String(hint.query[range.upperBound...])
+        return Text(before).foregroundColor(Color.nmText)
+            + Text(hint.fix).foregroundColor(Color.accentColor).bold()
+            + Text(rest + after).foregroundColor(Color.nmText)
     }
 }
 

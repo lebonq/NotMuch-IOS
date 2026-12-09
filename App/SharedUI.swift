@@ -97,6 +97,7 @@ struct NMPillButtonStyle: ButtonStyle {
     var prominent = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .padding(.horizontal, 20)
             .foregroundStyle(prominent ? Color.nmBackground : Color.accentColor)
             .background(prominent ? Color.accentColor : Color.nmRaised, in: Capsule())
             .overlay(Capsule().stroke(prominent ? Color.clear : Color.nmLine, lineWidth: 1))
