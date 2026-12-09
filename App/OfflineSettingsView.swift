@@ -6,7 +6,14 @@ struct OfflineSettingsView: View {
     let onSessionExpired: (MailError) -> Void
 
     @ObservedObject private var sync = OfflineSync.shared
+    @ObservedObject private var content = OfflineContent.shared
     @ObservedObject private var journal = OfflineJournal.shared
+    private enum Choice: Hashable { case recent, week, month, threeMonths, custom }
+
+    @State private var policy = OfflinePolicy()
+    @State private var from = Calendar.current.date(byAdding: .month, value: -1, to: Date()) ?? Date()
+    @State private var to = Date()
+    @State private var usage = (count: 0, bytes: 0)
     @State private var confirmClear = false
     @State private var changing = false
 
@@ -35,7 +42,7 @@ struct OfflineSettingsView: View {
                     LabeledContent("Last synced", value: date.formatted(date: .abbreviated, time: .shortened))
                 }
             } footer: {
-                Text("Browse Inbox, All Mail, unread and labels without a connection. Opening messages or attachments requires a connection.")
+                Text("Browse Inbox, All Mail, unread and labels without a connection. Opening a message works offline for the period chosen below; others need a connection.")
             }
             Section {
                 if sync.supported == false {
@@ -58,6 +65,57 @@ struct OfflineSettingsView: View {
                 }
             }
             Section {
+                Picker("Keep on this iPhone", selection: choice) {
+                    Text("Recent conversations").tag(Choice.recent)
+                    Text("Last week").tag(Choice.week)
+                    Text("Last month").tag(Choice.month)
+                    Text("Last 3 months").tag(Choice.threeMonths)
+                    Text("Custom dates").tag(Choice.custom)
+                }
+                .pickerStyle(.menu)
+                .frame(minHeight: 44)
+                if choice.wrappedValue == .custom {
+                    DatePicker("From", selection: $from, displayedComponents: .date)
+                        .datePickerStyle(.compact)
+                    DatePicker("To", selection: $to, displayedComponents: .date)
+                        .datePickerStyle(.compact)
+                }
+                if policy.query(now: Date()) != nil {
+                    Text(rangeText).font(.footnote).foregroundStyle(Color.nmMuted)
+                    Text("New mail in this period downloads automatically. Your last 50 opened conversations stay too.")
+                        .font(.footnote).foregroundStyle(Color.nmMuted)
+                } else {
+                    Text("Keeps the 50 conversations you opened most recently.")
+                        .font(.footnote).foregroundStyle(Color.nmMuted)
+                }
+                Toggle("Include attachments", isOn: $policy.includeAttachments)
+                    .disabled(policy.window == .recent)
+                Toggle("Attachments on Wi-Fi only", isOn: $policy.attachmentsWifiOnly)
+                    .disabled(policy.window == .recent || !policy.includeAttachments)
+                Picker("Storage limit", selection: $policy.limitMB) {
+                    ForEach(OfflinePolicy.limitChoices, id: \.self) { value in
+                        Text(value >= 1000 ? "\(value / 1000) GB" : "\(value) MB").tag(value)
+                    }
+                }
+                .disabled(policy.window == .recent)
+                LabeledContent("Content storage", value: ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .file))
+                LabeledContent("Conversations saved", value: usage.count.formatted())
+                Text(statusText).font(.footnote).foregroundStyle(content.error == nil ? Color.nmMuted : Color.red)
+                if content.running {
+                    ProgressView(value: Double(content.done), total: Double(max(content.total, 1)))
+                } else {
+                    Button("Sync now") { sync.restartContent(force: true) }
+                        .disabled(policy.window == .recent)
+                }
+                if let note = content.message {
+                    Text(note).font(.footnote).foregroundStyle(Color.nmMuted)
+                }
+            } header: {
+                Text("Content")
+            } footer: {
+                Text("Attachments up to 10 MB. Larger ones open only with a connection. Mail syncs on any network; on cellular or a hotspot, attachments wait for Wi-Fi.")
+            }
+            Section {
                 LabeledContent("Pending edits", value: journal.waiting.count.formatted())
                 LabeledContent("Edits needing review", value: journal.needsAttention.count.formatted())
                 NavigationLink("Changes made offline") { OfflineChangesView(server: server, tagColors: tagColors) }
@@ -65,14 +123,84 @@ struct OfflineSettingsView: View {
         }
         .navigationTitle("Offline mail")
         .task {
+            policy = OfflinePolicy.load(origin: server.origin)
+            if case .custom(let a, let b) = policy.window { from = a; to = b }
+            await refreshUsage()
             sync.configure(server: server, onSessionExpired: onSessionExpired)
             sync.start()
+        }
+        .onChange(of: policy) { _, newValue in
+            // Loading the saved settings changes nothing; an edit saves and syncs again.
+            guard newValue != OfflinePolicy.load(origin: server.origin) else { return }
+            newValue.save(origin: server.origin)
+            sync.restartContent()
+        }
+        .onChange(of: from) { _, _ in applyCustom() }
+        .onChange(of: to) { _, _ in applyCustom() }
+        .onChange(of: content.running) { _, running in
+            if !running { Task { await refreshUsage() } }
         }
         .confirmationDialog("Clear the offline mail list?", isPresented: $confirmClear) {
             Button("Turn Off and Clear List", role: .destructive) { set(.off) }
         } message: {
             Text("Pending edits are kept on this iPhone.")
         }
+    }
+
+    private var statusText: String {
+        if policy.window == .recent { return "Keeps the conversations you open" }
+        if content.running { return content.total > 0 ? "Saving \(content.done) of \(content.total)" : "Checking for new mail\u{2026}" }
+        if let failure = content.error { return failure }
+        if content.waitingForWiFi { return "Mail up to date \u{00B7} attachments wait for Wi-Fi" }
+        if let last = content.lastSynced { return "Up to date \u{00B7} " + last.formatted(date: .omitted, time: .shortened) }
+        return "Syncs automatically while the app is open"
+    }
+
+    private var choice: Binding<Choice> {
+        Binding(
+            get: {
+                switch policy.window {
+                case .recent: return .recent
+                case .week: return .week
+                case .month: return .month
+                case .threeMonths: return .threeMonths
+                case .custom: return .custom
+                }
+            },
+            set: { value in
+                switch value {
+                case .recent: policy.window = .recent
+                case .week: policy.window = .week
+                case .month: policy.window = .month
+                case .threeMonths: policy.window = .threeMonths
+                case .custom: policy.window = .custom(from: from, to: to)
+                }
+            }
+        )
+    }
+
+    private func applyCustom() {
+        if case .custom = policy.window { policy.window = .custom(from: from, to: to) }
+    }
+
+    private var rangeText: String {
+        let calendar = Calendar.current
+        let start: String
+        let end: String
+        switch policy.window {
+        case .custom(let a, let b):
+            start = OfflinePolicy.day(min(a, b), calendar)
+            end = OfflinePolicy.day(max(a, b), calendar)
+        default:
+            let query = policy.query(now: Date()) ?? ""
+            start = String(query.dropFirst(5).prefix(10))
+            end = OfflinePolicy.day(Date(), calendar)
+        }
+        return "From \(start) to \(end)"
+    }
+
+    @MainActor private func refreshUsage() async {
+        if let value = try? await ConversationCache.shared.usage(session: server.token) { usage = value }
     }
 
     private func set(_ mode: MailIndexMode) {

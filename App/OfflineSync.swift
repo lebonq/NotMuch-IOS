@@ -19,14 +19,20 @@ final class OfflineSync: ObservableObject {
     private var again = false
     private let monitor = NWPathMonitor()
     private var online = true
+    private var metered = false
+    private var forceContent = false
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
+            let metered = path.isExpensive || path.isConstrained
             Task { @MainActor in
                 guard let self else { return }
-                let reconnected = online && !self.online
+                // Back online, or Wi-Fi replaced cellular: mail and waiting attachments catch up.
+                let reconnected = online && (!self.online || (self.metered && !metered))
                 self.online = online
+                self.metered = metered
+                OfflineContent.shared.networkChanged(server: self.server, metered: metered)
                 if reconnected { self.start() }
             }
         }
@@ -69,6 +75,14 @@ final class OfflineSync: ObservableObject {
         }
     }
 
+    /// Restarts with the content settings just saved. `force` (Sync now) re-checks every
+    /// conversation of the period even when the server revision did not change.
+    func restartContent(force: Bool = false) {
+        stop()
+        forceContent = force
+        start()
+    }
+
     func start() {
         guard let server else { return }
         guard !running else {
@@ -78,6 +92,8 @@ final class OfflineSync: ObservableObject {
         running = true
         error = nil
         let current = generation
+        let force = forceContent
+        forceContent = false
         task = Task {
             defer {
                 if generation == current {
@@ -90,7 +106,6 @@ final class OfflineSync: ObservableObject {
                 }
             }
             do {
-                try await ConversationCache.shared.removeLegacyContent()
                 let saved = try await MailIndex.shared.status(server)
                 guard generation == current else { return }
                 status = saved
@@ -125,6 +140,11 @@ final class OfflineSync: ObservableObject {
                 if let failure = error as? MailError, failure.expired { onSessionExpired?(failure) }
                 else if !OfflineMailbox.isUnreachable(error) { self.error = error.localizedDescription }
             }
+            // The chosen period's full conversations, after the list (and its failures) are settled.
+            guard generation == current, !Task.isCancelled else { return }
+            await OfflineContent.shared.sync(
+                server: server, metered: metered, force: force, onSessionExpired: onSessionExpired
+            )
         }
     }
 

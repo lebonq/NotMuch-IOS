@@ -28,6 +28,7 @@ struct ConversationReader: View {
     /// The conversation as loaded; `conversation` adds changes still waiting for the server.
     @State private var loadedConversation: MailConversation?
     @ObservedObject private var journal = OfflineJournal.shared
+    @State private var cacheWarning: String?
     @State private var error: String?
     @State private var loading = false
     @State private var conversationIsOffline = false
@@ -72,6 +73,9 @@ struct ConversationReader: View {
                         Button("Undo last change") { Task { await undo(undoToken) } }
                             .disabled(mutating)
                             .padding(.top, 8)
+                    }
+                    if let cacheWarning {
+                        Text(cacheWarning).font(.footnote).foregroundStyle(Color.nmMuted).padding(.top, 8)
                     }
                     if let conversation {
                         if conversation.skipped > 0 {
@@ -345,11 +349,14 @@ struct ConversationReader: View {
         error = nil
         defer { loading = false }
         do {
-            let (opened, _, stamp) = try await server.conversation(id: selected.threadId)
+            let (opened, data, stamp) = try await server.conversation(id: selected.threadId)
             guard !Task.isCancelled else { return }
             loadedConversation = opened
             revision = stamp
             conversationIsOffline = false
+            cacheWarning = nil
+            do { try await ConversationCache.shared.store(data, threadID: opened.id, session: server.token) }
+            catch { cacheWarning = "This conversation couldn’t be saved for offline reading." }
         } catch {
             guard !Task.isCancelled else { return }
             if let failure = error as? MailError, failure.expired {
@@ -357,7 +364,17 @@ struct ConversationReader: View {
                 return
             }
             if OfflineMailbox.isUnreachable(error) {
-                self.error = "Connect to the server to open this message."
+                do {
+                    if let saved = try await ConversationCache.shared.read(threadID: selected.threadId, session: server.token) {
+                        loadedConversation = saved
+                        conversationIsOffline = true
+                        cacheWarning = "Saved on this iPhone. Pull down to retry the server."
+                        return
+                    }
+                } catch {
+                    cacheWarning = "The offline copy couldn’t be read."
+                }
+                self.error = "This message isn’t saved on this iPhone. Connect to the server to open it."
                 return
             }
             self.error = error.localizedDescription
@@ -458,10 +475,11 @@ struct ConversationReader: View {
     /// Fetches the conversation again while a mutation holds `mutating`.
     @MainActor private func reload() async {
         do {
-            let (opened, _, stamp) = try await server.conversation(id: selected.threadId)
+            let (opened, data, stamp) = try await server.conversation(id: selected.threadId)
             loadedConversation = opened
             revision = stamp
             conversationIsOffline = false
+            try? await ConversationCache.shared.store(data, threadID: opened.id, session: server.token)
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
         }
@@ -503,6 +521,7 @@ private struct ReaderCard: View {
     @State private var downloadError: String?
     @State private var downloading = false
     /// Indices of this message's attachments saved on this iPhone.
+    @State private var savedAttachments: Set<Int> = []
     @State private var attachmentsExpanded = false
     @State private var recipientsExpanded = false
 
@@ -555,6 +574,11 @@ private struct ReaderCard: View {
         .onChange(of: find.query) { _, _ in reportTextFind() }
         .onChange(of: find.current) { _, _ in reportTextFind() }
         .onChange(of: findActive) { _, _ in reportTextFind() }
+        .task(id: expanded) {
+            guard expanded, !message.details.attachments.isEmpty else { return }
+            savedAttachments = await ConversationCache.shared.savedAttachments(
+                threadID: message.summary.threadId, messageID: message.id, session: server.token)
+        }
     }
 
     @ViewBuilder private var header: some View {
@@ -638,7 +662,7 @@ private struct ReaderCard: View {
     }
 
     private func attachmentRow(_ attachment: MailAttachment) -> some View {
-        let saved = false
+        let saved = savedAttachments.contains(attachment.index)
         let available = saved || !offline
         let name = attachment.name.isEmpty ? "Attachment" : attachment.name
         return Button {
@@ -717,8 +741,22 @@ private struct ReaderCard: View {
         return size
     }
 
+    /// Opens a saved copy when there is one; otherwise downloads it and keeps it (up to
+    /// 10 MB) for offline reading.
     @MainActor private func download(_ attachment: MailAttachment) async {
-        await download(path: ["messages", message.id, "attachments", String(attachment.index)], name: attachment.name)
+        let cache = ConversationCache.shared
+        let thread = message.summary.threadId
+        let name = attachment.name
+        if let data = await cache.attachment(threadID: thread, messageID: message.id, index: attachment.index, session: server.token) {
+            do { preview = try await Task.detached { try DownloadedAttachment(data: data, name: name) }.value }
+            catch { downloadError = error.localizedDescription }
+            return
+        }
+        if let data = await download(path: ["messages", message.id, "attachments", String(attachment.index)], name: name),
+           data.count <= ConversationCache.maxAttachmentBytes {
+            try? await cache.storeAttachment(data, threadID: thread, messageID: message.id, index: attachment.index, session: server.token)
+            savedAttachments.insert(attachment.index)
+        }
     }
 
     @discardableResult
@@ -733,7 +771,7 @@ private struct ReaderCard: View {
             return data
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
-            else if OfflineMailbox.isUnreachable(error) { downloadError = "Connect to the server to open this attachment." }
+            else if OfflineMailbox.isUnreachable(error) { downloadError = "This attachment isn’t saved on this iPhone. Open it again with a connection." }
             else { downloadError = error.localizedDescription }
             return nil
         }
