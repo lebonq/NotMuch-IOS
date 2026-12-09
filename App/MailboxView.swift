@@ -64,10 +64,10 @@ struct MailboxView: View {
     @State private var composer: ComposeTarget?
     /// The server could not be reached: `rows` come from mail saved on this iPhone.
     @State private var offline = false
-    /// Saved conversations behind the offline rows, by thread ID, opened without the server.
-    @State private var savedConversations: [String: MailConversation] = [:]
-    /// Any conversation at all is saved on this iPhone (for the empty offline message).
+    @State private var offlineStore: String?
+    @State private var offlineTotal = 0
     @State private var savedAnything = false
+    @ObservedObject private var offlineSync = OfflineSync.shared
     @ObservedObject private var journal = OfflineJournal.shared
     @State private var showChanges = false
     @State private var tab = MailTab.mail
@@ -160,14 +160,10 @@ struct MailboxView: View {
             .nmSheetChrome()
         }
         .task {
-            journal.bind(origin: server.origin)
+            offlineSync.configure(server: server, onSessionExpired: onSessionExpired)
+            offlineSync.start()
             await loadCatalog()
             applyListStart()
-            OfflineSync.shared.configure(
-                server: server, pageSize: min(50, capabilities?.limits.searchPageSize ?? 50),
-                onSessionExpired: onSessionExpired
-            )
-            OfflineSync.shared.start()
         }
         .task(id: ChipCountsKey(base: baseQuery, account: scope.account, revision: revision, offline: offline)) {
             await loadChipCounts()
@@ -185,10 +181,10 @@ struct MailboxView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            offlineSync.start()
             await checkArrivals()
             await refreshSyncStatus()
             if loadedPage >= 0 || offline { await load(reset: true, preservePages: true) }
-            OfflineSync.shared.start()
             await followRevisions()
         }
         .onReceive(notificationRouter.$target) { target in
@@ -210,7 +206,10 @@ struct MailboxView: View {
         }
         .onChange(of: journal.entries) { _, _ in
             // Offline, a change can move mail in or out of this view (archived, labelled).
-            if offline, !loading { Task { await showSaved(scope, generation: generation, prefill: false) } }
+            if offline { Task { await reloadSaved() } }
+        }
+        .onChange(of: offlineSync.refreshed) { _, _ in
+            if offline { Task { await reloadSaved() } }
         }
         .onChange(of: journal.delivered) { _, _ in
             Task { await load(reset: true, preservePages: true) }
@@ -378,7 +377,7 @@ struct MailboxView: View {
     private var mailTab: some View {
         List {
             searchField
-            if !offline { chipRow }
+            chipRow
             if uncertainCount > 0 {
                 DecisionBanner(text: decisionText, action: "Review") { showOutbox = true }
                     .listRowInsets(EdgeInsets())
@@ -477,7 +476,6 @@ struct MailboxView: View {
                 onCompose: canCompose ? { mode, id in
                     composer = ComposeTarget(mode: mode, messageID: id, account: scope.account)
                 } : nil,
-                cached: offline ? savedConversations[message.threadId] : nil,
                 preferences: readerPreferences, canWrite: canWrite, durable: durable,
                 canMove: capabilities?.features.contains("physical_operations") == true,
                 knownLabels: knownLabels,
@@ -820,13 +818,18 @@ struct MailboxView: View {
         await load(reset: true, preservePages: true)
     }
 
+    private var onlineStore: String? {
+        guard capabilities?.features.contains("mail_index") == true, let revision else { return nil }
+        return revision.split(separator: ":").first.map(String.init)
+    }
+
     /// Keeps a change made without the server; it shows at once and is sent later.
     @MainActor private func recordOffline(path: [String], ids: [String], add: [String]?, remove: [String]?) {
         let summaries = shownRows.map(\.message).filter { ids.contains($0.id) }
         do {
             try journal.record(
                 path: path, ids: ids, add: add ?? [], remove: remove ?? [], summaries: summaries,
-                label: OfflineChangesView.label(path)
+                label: OfflineChangesView.label(path), store: offlineStore ?? onlineStore
             )
             mutationError = nil
             undoToken = nil
@@ -841,6 +844,10 @@ struct MailboxView: View {
         if loading { return "Connecting\u{2026}" }
         let waiting = journal.waiting.count
         if waiting > 0 { return "Offline \u{00B7} \(waiting) change\(waiting == 1 ? "" : "s") waiting" }
+        if offlineSync.status.rebuilding { return "Offline · showing the last complete list while the new list downloads" }
+        if let synced = offlineSync.status.synced {
+            return "Offline · list synced \(synced.formatted(date: .abbreviated, time: .shortened))"
+        }
         return "Offline \u{00B7} mail saved on this iPhone"
     }
 
@@ -1123,6 +1130,10 @@ struct MailboxView: View {
         error = nil
         defer { if generation == requestGeneration { loading = false } }
         let current = { !Task.isCancelled && generation == requestGeneration && scope == requestedScope }
+        if !reset, offline {
+            await showSaved(requestedScope, generation: requestGeneration, prefill: false, append: true)
+            return
+        }
         if reset && rows.isEmpty {
             // Show saved mail at once; the server's answer replaces it when it arrives.
             Task { await showSaved(requestedScope, generation: requestGeneration, prefill: true) }
@@ -1169,30 +1180,48 @@ struct MailboxView: View {
         }
     }
 
-    /// Lists the conversations saved on this iPhone that belong to `requested`: those the
-    /// saved copy matches, and those the server listed for this view when it was reachable.
-    @MainActor private func showSaved(_ requested: SearchScope, generation requestGeneration: Int, prefill: Bool) async {
-        let session = server.token
-        let saved = try? await ConversationCache.shared.saved(session: session)
-        let remembered = await ConversationCache.shared.remembered(key: OfflineMailbox.key(requested), session: session)
-        let membership = await ConversationCache.shared.membership(session: session)
-        guard !Task.isCancelled, generation == requestGeneration, scope == requested else { return }
-        // A prefill never replaces what the server already answered.
-        if prefill, !loading || pages != nil || !rows.isEmpty { return }
-        let conversations = (saved?.conversations ?? []).map { journal.overlay($0) }
-        if prefill, conversations.isEmpty { return }
-        savedConversations = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        savedAnything = !conversations.isEmpty
-        rows = OfflineMailbox.rows(conversations, scope: requested, remembered: remembered, membership: membership)
-        pages = nil
-        revision = nil
-        loadedPage = -1
-        hasMore = false
-        skipped = saved?.unreadable ?? 0
-        selecting = false
-        selection = []
-        offline = true
-        error = nil
+    @MainActor private func reloadSaved() async {
+        guard offline, !loading else { return }
+        await showSaved(scope, generation: generation, prefill: false)
+    }
+
+    @MainActor private func showSaved(
+        _ requested: SearchScope, generation requestGeneration: Int, prefill: Bool, append: Bool = false
+    ) async {
+        let offset = append ? rows.count : 0
+        do {
+            let saved = try await MailIndex.shared.page(server, scope: requested, offset: offset,
+                limit: 100, edits: journal.waiting)
+            guard !Task.isCancelled, generation == requestGeneration, scope == requested else { return }
+            if prefill, saved == nil || !loading || pages != nil || !rows.isEmpty { return }
+            if append {
+                guard offlineStore == saved?.store, offlineTotal == saved?.total else {
+                    await showSaved(requested, generation: requestGeneration, prefill: false)
+                    return
+                }
+                let loaded = Set(rows.map(\.id))
+                rows += (saved?.rows ?? []).filter { !loaded.contains($0.id) }
+            } else {
+                rows = saved?.rows ?? []
+                selection.formIntersection(rows.map(\.id))
+            }
+            offlineStore = saved?.store
+            offlineTotal = saved?.total ?? 0
+            savedAnything = saved != nil
+            pages = nil
+            revision = nil
+            loadedPage = -1
+            hasMore = rows.count < offlineTotal && !(saved?.rows.isEmpty ?? true)
+            skipped = 0
+            offline = true
+            error = nil
+        } catch {
+            guard !prefill, generation == requestGeneration, scope == requested else { return }
+            rows = []
+            hasMore = false
+            offline = true
+            present(error)
+        }
     }
 
     /// Starts loading the next page while the last rows are still ahead, so scrolling never
@@ -1204,18 +1233,17 @@ struct MailboxView: View {
     }
 
     @MainActor private func show(_ results: PagedResults) {
+        if capabilities?.features.contains("mail_index") == true,
+           let store = results.revision?.split(separator: ":").first.map(String.init) {
+            journal.noteStore(store)
+        }
         if offline || !journal.waiting.isEmpty {
             // The server answers again: send what was changed offline.
             Task { await journal.replay(server: server, onSessionExpired: onSessionExpired) }
         }
         offline = false
         journal.noteContact()
-        savedConversations = [:]
-        let listing = OfflineMailbox.remembered(results.rows)
-        let complete = !results.hasMore
-        let key = OfflineMailbox.key(scope)
-        let session = server.token
-        Task { try? await ConversationCache.shared.remember(listing: listing, complete: complete, key: key, session: session) }
+        offlineStore = nil
         pages = results
         rows = results.rows
         selection.formIntersection(results.rows.map(\.id))
@@ -1231,9 +1259,9 @@ struct MailboxView: View {
             do {
                 try await server.watchRevisions(newMail: { await checkArrivals() }) { announced in
                     liveWarning = nil
+                    // The initial event also resumes downloads after reconnecting.
+                    offlineSync.start()
                     guard announced != revision else { return }
-                    // New mail on the server: bring the saved period up to date too.
-                    OfflineSync.shared.start()
                     if loading { pendingRevision = announced }
                     else { await load(reset: true, preservePages: true) }
                 }

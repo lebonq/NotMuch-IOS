@@ -11,28 +11,20 @@ accounts, with mailboxes and smart folders from the server. Pull down to
 refresh. Loaded pages always come from one database revision: when mail changes
 while paging, the app reloads them from the first page.
 
-**Offline mail.** The iPhone keeps the 50 conversations you opened last. Choose a
-period in **Settings → Offline mail** (1 week, 1 month, 3 months or custom dates)
-to also keep all mail of that period: the app downloads new and changed
-conversations, and removes those that leave the period, when it starts, when the
-server announces new mail, when a network appears and, while it is closed, when iOS
-grants it a background refresh (iOS decides when, from usage, battery and network).
-Optionally it includes attachments up to 10 MB; mail syncs on any network,
-attachments on Wi-Fi only unless you allow cellular. Without a connection,
-mailboxes, account views and Search list the saved mail that belongs to them and open
-it, attachments included when saved. Saved mail lives in the app's own storage, which
-iOS does not empty when space runs low, and is left out of backups.
+**Offline mail list.** After pairing with a server that advertises `mail_index`,
+the iPhone automatically downloads message summaries. Inbox, All Mail, unread
+and label lists work offline, including configured account scopes. Opening a
+message or attachment and running a search require a connection. Under
+**Settings › Offline mail**, check list storage and progress, pause the download
+or turn it off and clear the list. Clearing leaves pending edits available for
+delivery and review. Older servers continue to support online browsing.
 
-**Changes made offline.** Without a connection, label changes and actions (archive,
-read/unread, star, junk, trash, mark read on opening) work from the mailbox, Search
-and the reader: they show at once and are kept on this iPhone, then sent in order as
-soon as the server answers, each under its own operation ID so a lost answer never
-applies a change twice. When the server changed the same label of the same message
-meanwhile, the more recent change wins: the server's label history (server
-capability `label_history`) says when it changed it, round trips included. Without
-that history (older server, or a server restarted since this iPhone last saw the
-mail) the iPhone's change wins. Either way a conflict banner lets you switch to the
-other version. Moving mail to a folder and sending still need the server.
+**Changes made offline.** Label changes, read/unread and archive apply to the
+selected messages in the offline list. The journal keeps each change with a
+stable operation ID and replays its explicit label additions and removals when
+the server returns. If the server keeps label history, the most recent change
+to the same label wins. Conflicts and failed edits remain available for review.
+Moving mail to a folder and sending require a connection.
 **Disconnect** asks whether to keep changes not yet sent (they are sent the next time
 this iPhone connects to the same server) or discard them.
 

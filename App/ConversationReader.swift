@@ -7,7 +7,6 @@ struct ConversationReader: View {
     let onSessionExpired: (MailError) -> Void
     let onCompose: ((String, String) -> Void)?
 
-    var cached: MailConversation?
     var preferences = ReaderPreferences()
     var canWrite = false
     var durable = false
@@ -346,12 +345,6 @@ struct ConversationReader: View {
 
     @MainActor private func load() async {
         guard !loading else { return }
-        if let cached {
-            loadedConversation = cached
-            conversationIsOffline = true
-            cacheWarning = "Saved for offline reading"
-            return
-        }
         loading = true
         error = nil
         defer { loading = false }
@@ -370,17 +363,19 @@ struct ConversationReader: View {
                 onSessionExpired(failure)
                 return
             }
-            if error is URLError {
+            if OfflineMailbox.isUnreachable(error) {
                 do {
                     if let saved = try await ConversationCache.shared.read(threadID: selected.threadId, session: server.token) {
                         loadedConversation = saved
                         conversationIsOffline = true
-                        cacheWarning = "Offline copy. Pull down to retry the server."
+                        cacheWarning = "Saved on this iPhone. Pull down to retry the server."
                         return
                     }
                 } catch {
                     cacheWarning = "The offline copy couldn’t be read."
                 }
+                self.error = "This message isn’t saved on this iPhone. Connect to the server to open it."
+                return
             }
             self.error = error.localizedDescription
         }
@@ -415,7 +410,7 @@ struct ConversationReader: View {
     /// labels it already knows (coloured ones and those on the conversation).
     /// Account addresses, so the recipient line can say "you"; failures just leave names as is.
     @MainActor private func loadIdentities() async {
-        guard !conversationIsOffline, cached == nil,
+        guard !conversationIsOffline,
               let accounts: [ManagedAccount] = try? await server.get(["accounts"]) else { return }
         myAddresses = Set(accounts.compactMap { $0.email?.lowercased() }.filter { !$0.isEmpty })
     }
@@ -479,7 +474,6 @@ struct ConversationReader: View {
 
     /// Fetches the conversation again while a mutation holds `mutating`.
     @MainActor private func reload() async {
-        guard cached == nil else { return }
         do {
             let (opened, data, stamp) = try await server.conversation(id: selected.threadId)
             loadedConversation = opened

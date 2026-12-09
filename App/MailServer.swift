@@ -2,7 +2,7 @@ import Foundation
 import Security
 import os
 
-struct MailServer: Codable {
+struct MailServer: Codable, Sendable {
     static let cookieName = "__Host-notmuch-session"
     let origin: URL
     let token: String
@@ -235,14 +235,14 @@ private extension UInt8 {
 
 
 
-struct SearchScope: Equatable {
+struct SearchScope: Equatable, Sendable {
     var query = "tag:inbox"
     var account: String?
     var threaded = false
     var order: SearchOrder = .date
 }
 
-enum SearchOrder: String, CaseIterable {
+enum SearchOrder: String, CaseIterable, Sendable {
     case date, correspondent, subject
 }
 
@@ -302,7 +302,7 @@ struct MailCapabilities: Codable {
     let limits: Limits
 }
 
-struct MailSummary: Decodable, Hashable, Identifiable {
+struct MailSummary: Codable, Hashable, Identifiable, Sendable {
     let id: String
     let threadId: String
     let subject: String

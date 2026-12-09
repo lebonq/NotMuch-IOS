@@ -1,6 +1,6 @@
 import Foundation
 
-struct MailboxRow: Identifiable {
+struct MailboxRow: Identifiable, Sendable {
     let id: String
     let message: MailSummary
     let count: Int?

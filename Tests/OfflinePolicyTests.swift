@@ -47,12 +47,12 @@ final class OfflinePolicyTests: XCTestCase {
     func testAttachmentsWaitForWiFiButMailDoesNot() {
         var policy = OfflinePolicy()
         policy.window = .month
-        XCTAssertFalse(OfflineSync.downloadsAttachments(policy, metered: false))
+        XCTAssertFalse(OfflineContent.downloadsAttachments(policy, metered: false))
         policy.includeAttachments = true
-        XCTAssertTrue(OfflineSync.downloadsAttachments(policy, metered: false))
-        XCTAssertFalse(OfflineSync.downloadsAttachments(policy, metered: true))
+        XCTAssertTrue(OfflineContent.downloadsAttachments(policy, metered: false))
+        XCTAssertFalse(OfflineContent.downloadsAttachments(policy, metered: true))
         policy.attachmentsWifiOnly = false
-        XCTAssertTrue(OfflineSync.downloadsAttachments(policy, metered: true))
+        XCTAssertTrue(OfflineContent.downloadsAttachments(policy, metered: true))
     }
 
     private func row(_ id: String, thread: String, tags: [String]) -> MailboxRow {
@@ -61,22 +61,22 @@ final class OfflinePolicyTests: XCTestCase {
     }
 
     func testThreadStampsFollowMessagesAndLabels() {
-        let base = OfflineSync.stamps([
+        let base = OfflineContent.stamps([
             row("m3", thread: "t2", tags: ["inbox"]),
             row("m1", thread: "t1", tags: ["inbox", "unread"]),
             row("m2", thread: "t1", tags: ["sent"])
         ])
         XCTAssertEqual(base.map(\.threadID), ["t2", "t1"])
         // Same messages in another order and tag order: same stamp.
-        let reordered = OfflineSync.stamps([
+        let reordered = OfflineContent.stamps([
             row("m2", thread: "t1", tags: ["sent"]),
             row("m1", thread: "t1", tags: ["unread", "inbox"])
         ])
         XCTAssertEqual(reordered.first?.stamp, base[1].stamp)
         // A label change or a new message changes the stamp.
-        let relabelled = OfflineSync.stamps([row("m1", thread: "t1", tags: ["inbox"]), row("m2", thread: "t1", tags: ["sent"])])
+        let relabelled = OfflineContent.stamps([row("m1", thread: "t1", tags: ["inbox"]), row("m2", thread: "t1", tags: ["sent"])])
         XCTAssertNotEqual(relabelled.first?.stamp, base[1].stamp)
-        let grown = OfflineSync.stamps([
+        let grown = OfflineContent.stamps([
             row("m1", thread: "t1", tags: ["inbox", "unread"]), row("m2", thread: "t1", tags: ["sent"]),
             row("m4", thread: "t1", tags: ["inbox"])
         ])

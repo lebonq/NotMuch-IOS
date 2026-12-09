@@ -83,7 +83,7 @@ enum OfflineText {
     /// Explains an empty offline view: nothing saved at all, or nothing saved for this view.
     static func emptyMessage(savedAnything: Bool, place: String) -> String {
         savedAnything
-            ? "No mail saved on this iPhone belongs to \(place). It will show here once the server is reachable."
-            : "Nothing is saved on this iPhone yet. Choose a period in Offline mail to read your mail without a connection."
+            ? "No saved messages match \(place)."
+            : "The offline mail list is unavailable. Connect to download it in Offline mail."
     }
 }

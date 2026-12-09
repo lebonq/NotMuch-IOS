@@ -221,7 +221,6 @@ struct MailSettings: View {
                 NavigationLink {
                     OfflineSettingsView(
                         server: server, tagColors: [:],
-                        pageSize: min(50, capabilities?.limits.searchPageSize ?? 50),
                         onSessionExpired: onSessionExpired
                     )
                 } label: { settingsRow("Offline mail", "Keep mail on this iPhone", "arrow.down.circle") }
@@ -465,13 +464,9 @@ struct MailSettings: View {
 
     private func rebuildBackup() {
         let now = Date()
-        var local: [String: Any] = [
+        let local: [String: Any] = [
             "mail-appearance": theme, AccentChoice.storageKey: accent, ListStart.storageKey: listStart,
         ]
-        if let data = try? JSONEncoder().encode(OfflinePolicy.load(origin: server.origin)),
-           let policy = try? JSONSerialization.jsonObject(with: data) {
-            local["offline-policy"] = policy
-        }
         guard let document = try? SettingsBackup.document(serverPreferences: rawPreferences, local: local, date: now) else { return }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(SettingsBackup.fileName(date: now))
         do {

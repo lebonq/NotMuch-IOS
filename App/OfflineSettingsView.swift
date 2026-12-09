@@ -3,26 +3,67 @@ import SwiftUI
 struct OfflineSettingsView: View {
     let server: MailServer
     let tagColors: [String: String]
-    let pageSize: Int
     let onSessionExpired: (MailError) -> Void
 
+    @ObservedObject private var sync = OfflineSync.shared
+    @ObservedObject private var content = OfflineContent.shared
+    @ObservedObject private var journal = OfflineJournal.shared
     private enum Choice: Hashable { case recent, week, month, threeMonths, custom }
 
     @State private var policy = OfflinePolicy()
     @State private var from = Calendar.current.date(byAdding: .month, value: -1, to: Date()) ?? Date()
     @State private var to = Date()
     @State private var usage = (count: 0, bytes: 0)
-    @State private var error: String?
     @State private var confirmClear = false
-    @ObservedObject private var sync = OfflineSync.shared
+    @State private var changing = false
+
+    private var status: MailIndexStatus { sync.status }
+    private func mb(_ bytes: Double) -> String {
+        (bytes / 1_000_000).formatted(.number.precision(.fractionLength(2))) + " MB"
+    }
 
     var body: some View {
-        Form {
-            if let error { Text(error).foregroundStyle(Color.nmError).listRowBackground(Color.nmPanel) }
+        List {
+            Section("Storage") { storageBlock }
             Section {
-                storageBlock
-            } header: { SectionHeader("Storage") }
-            .listRowBackground(Color.nmPanel)
+                LabeledContent("Messages saved", value: status.saved.formatted())
+                if status.rebuilding {
+                    ProgressView(value: Double(status.downloaded), total: Double(max(1, status.total))) {
+                        Text("\(status.downloaded.formatted()) of \(status.total.formatted()) downloaded")
+                    }
+                    if status.downloaded > 0 {
+                        let estimate = Double(status.bytes) * Double(status.total) / Double(status.saved + status.downloaded)
+                        LabeledContent("Estimated list size", value: mb(estimate))
+                    }
+                } else if sync.running && status.mode == .enabled {
+                    ProgressView("Checking for mail")
+                }
+                if let date = status.synced {
+                    LabeledContent("Last synced", value: date.formatted(date: .abbreviated, time: .shortened))
+                }
+            } footer: {
+                Text("Browse Inbox, All Mail, unread and labels without a connection. Opening a message works offline for the period chosen below; others need a connection.")
+            }
+            Section {
+                if sync.supported == false {
+                    Text("Upgrade the server to download the full offline mail list.")
+                }
+                if let error = sync.error {
+                    Text(error).foregroundStyle(.red)
+                    Button("Retry") { sync.start() }
+                        .disabled(status.mode != .enabled || sync.running)
+                }
+                if status.mode == .off {
+                    Button("Turn On") { set(.enabled) }.disabled(sync.supported == false || changing)
+                } else {
+                    Button(status.mode == .paused ? "Resume" : "Pause") {
+                        set(status.mode == .paused ? .enabled : .paused)
+                    }
+                    .disabled(changing || sync.supported == false)
+                    Button("Turn Off and Clear List", role: .destructive) { confirmClear = true }
+                        .disabled(changing)
+                }
+            }
             Section {
                 Picker("Keep on this iPhone", selection: choice) {
                     Text("Recent conversations").tag(Choice.recent)
@@ -36,136 +77,101 @@ struct OfflineSettingsView: View {
                 if choice.wrappedValue == .custom {
                     DatePicker("From", selection: $from, displayedComponents: .date)
                         .datePickerStyle(.compact)
-                        .nmField()
                     DatePicker("To", selection: $to, displayedComponents: .date)
                         .datePickerStyle(.compact)
-                        .nmField()
                 }
-                if let query = policy.query(now: Date()) {
+                if policy.query(now: Date()) != nil {
                     Text(rangeText).font(.footnote).foregroundStyle(Color.nmMuted)
-                    Text(query).font(.footnote.monospaced()).foregroundStyle(Color.nmMuted)
                     Text("New mail in this period downloads automatically. Your last 50 opened conversations stay too.")
                         .font(.footnote).foregroundStyle(Color.nmMuted)
                 } else {
                     Text("Keeps the 50 conversations you opened most recently.")
                         .font(.footnote).foregroundStyle(Color.nmMuted)
                 }
-            } header: { SectionHeader("Keep on this iPhone") }
-            .listRowBackground(Color.nmPanel)
-            Section {
                 Toggle("Include attachments", isOn: $policy.includeAttachments)
                     .disabled(policy.window == .recent)
-                Text("Attachments up to 10 MB. Larger ones open only with a connection.")
-                    .font(.footnote).foregroundStyle(Color.nmMuted)
                 Toggle("Attachments on Wi-Fi only", isOn: $policy.attachmentsWifiOnly)
                     .disabled(policy.window == .recent || !policy.includeAttachments)
-                Text("Mail syncs on Wi-Fi and cellular data. On cellular or a hotspot, attachments wait for Wi-Fi.")
-                    .font(.footnote).foregroundStyle(Color.nmMuted)
                 Picker("Storage limit", selection: $policy.limitMB) {
                     ForEach(OfflinePolicy.limitChoices, id: \.self) { value in
                         Text(value >= 1000 ? "\(value / 1000) GB" : "\(value) MB").tag(value)
                     }
                 }
                 .disabled(policy.window == .recent)
-            } header: { SectionHeader("Options") }
-            .listRowBackground(Color.nmPanel)
-            Section {
-                HStack(spacing: 8) {
-                    Circle().fill(statusColor).frame(width: 8, height: 8)
-                    Text(statusText).font(.footnote).foregroundStyle(Color.nmSecondary)
-                }
-                if sync.running {
-                    ProgressView(value: Double(sync.done), total: Double(max(sync.total, 1)))
+                Text(statusText).font(.footnote).foregroundStyle(content.error == nil ? Color.nmMuted : Color.red)
+                if content.running {
+                    ProgressView(value: Double(content.done), total: Double(max(content.total, 1)))
                 } else {
-                    Button("Sync now") { sync.start(manual: true) }
-                        .buttonStyle(.borderedProminent)
+                    Button("Sync now") { sync.restartContent(force: true) }
                         .disabled(policy.window == .recent)
                 }
-                if let note = sync.message {
+                if let note = content.message {
                     Text(note).font(.footnote).foregroundStyle(Color.nmMuted)
                 }
-                NavigationLink("Changes made offline") {
-                    OfflineChangesView(server: server, tagColors: tagColors)
-                }
-                Button("Clear offline mail", role: .destructive) { confirmClear = true }
-                    .buttonStyle(.bordered)
-                Text("Saved mail shows in your mailboxes when the server can’t be reached. Only this iPhone; the server keeps every message.")
-                    .font(.footnote).foregroundStyle(Color.nmMuted)
+            } header: {
+                Text("Content")
+            } footer: {
+                Text("Attachments up to 10 MB. Larger ones open only with a connection. Mail syncs on any network; on cellular or a hotspot, attachments wait for Wi-Fi.")
             }
-            .listRowBackground(Color.nmPanel)
+            Section {
+                LabeledContent("Pending edits", value: journal.waiting.count.formatted())
+                LabeledContent("Edits needing review", value: journal.needsAttention.count.formatted())
+                NavigationLink("Changes made offline") { OfflineChangesView(server: server, tagColors: tagColors) }
+            }
         }
-        .nmScreenBackground()
-        .listSectionSpacing(.compact)
-        .environment(\.defaultMinListRowHeight, 36)
         .navigationTitle("Offline mail")
-        .navigationBarTitleDisplayMode(.inline)
         .task {
             policy = OfflinePolicy.load(origin: server.origin)
             if case .custom(let a, let b) = policy.window { from = a; to = b }
             await refreshUsage()
+            sync.configure(server: server, onSessionExpired: onSessionExpired)
+            sync.start()
         }
         .onChange(of: policy) { _, newValue in
             // Loading the saved settings changes nothing; an edit saves and syncs again.
             guard newValue != OfflinePolicy.load(origin: server.origin) else { return }
             newValue.save(origin: server.origin)
-            sync.restart()
+            sync.restartContent()
         }
         .onChange(of: from) { _, _ in applyCustom() }
         .onChange(of: to) { _, _ in applyCustom() }
-        .onChange(of: sync.running) { _, running in
+        .onChange(of: content.running) { _, running in
             if !running { Task { await refreshUsage() } }
         }
-        .confirmationDialog("Clear all offline mail from this iPhone?", isPresented: $confirmClear) {
-            Button("Clear offline mail", role: .destructive) {
-                Task {
-                    do {
-                        try await ConversationCache.shared.clear(session: server.token)
-                        await refreshUsage()
-                    } catch { self.error = error.localizedDescription }
-                }
-            }
+        .confirmationDialog("Clear the offline mail list?", isPresented: $confirmClear) {
+            Button("Turn Off and Clear List", role: .destructive) { set(.off) }
+        } message: {
+            Text("Pending edits are kept on this iPhone.")
         }
-    }
-
-    private var statusText: String {
-        if policy.window == .recent { return "Keeps the conversations you open" }
-        if sync.running { return sync.total > 0 ? "Syncing \(sync.done) of \(sync.total)" : "Checking for new mail\u{2026}" }
-        if let failure = sync.error { return failure }
-        if sync.waitingForWiFi { return "Mail up to date \u{00B7} attachments wait for Wi-Fi" }
-        if let last = sync.lastSynced { return "Up to date \u{00B7} " + last.formatted(date: .omitted, time: .shortened) }
-        return "Syncs automatically while the app is open"
-    }
-
-    private var statusColor: Color {
-        if sync.running || sync.waitingForWiFi { return Color.nmWarn }
-        if sync.error != nil { return Color.nmError }
-        return Color.nmOK
     }
 
     private var storageBlock: some View {
-        let limitBytes = Double(max(policy.maxBytes, 1))
-        let fraction = min(1.0, max(0.0, Double(usage.bytes) / limitBytes))
-        let limitText = ByteCountFormatter.string(fromByteCount: Int64(limitBytes), countStyle: .file)
+        let list = Double(status.bytes)
+        let saved = Double(usage.bytes)
+        let limit = max(Double(policy.maxBytes), list + saved, 1)
+        func size(_ bytes: Double) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .file))
-                    .font(.system(size: 32, weight: .semibold))
-                    .foregroundStyle(Color.nmText)
-                Text("of \(limitText) limit").font(.footnote).foregroundStyle(Color.nmMuted)
+                Text(size(list + saved)).font(.system(size: 32, weight: .semibold))
+                Text("of \(size(limit)) limit").font(.footnote).foregroundStyle(Color.nmMuted)
             }
             GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 5).fill(Color.nmRaised)
-                    RoundedRectangle(cornerRadius: 5).fill(Color.accentColor)
-                        .frame(width: geo.size.width * CGFloat(fraction))
+                HStack(spacing: 0) {
+                    Rectangle().fill(Color.accentColor).frame(width: geo.size.width * CGFloat(saved / limit))
+                    Rectangle().fill(Color.orange).frame(width: geo.size.width * CGFloat(list / limit))
+                    Spacer(minLength: 0)
                 }
+                .background(Color.nmRaised)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
             }
             .frame(height: 10)
             HStack(spacing: 14) {
-                legend(Color.accentColor, policy.includeAttachments ? "Mail and attachments" : "Mail")
+                legend(Color.accentColor, (policy.includeAttachments ? "Mail and attachments " : "Conversations ") + size(saved))
+                legend(Color.orange, "List " + size(list))
                 legend(Color.nmRaised, "Free")
             }
-            Text(usage.count == 1 ? "1 conversation" : "\(usage.count) conversations").font(.footnote).foregroundStyle(Color.nmMuted)
+            Text(usage.count == 1 ? "1 conversation" : "\(usage.count) conversations")
+                .font(.footnote).foregroundStyle(Color.nmMuted)
         }
         .padding(.vertical, 4)
     }
@@ -175,6 +181,15 @@ struct OfflineSettingsView: View {
             Circle().fill(color).frame(width: 8, height: 8)
             Text(label).font(.caption).foregroundStyle(Color.nmSecondary)
         }
+    }
+
+    private var statusText: String {
+        if policy.window == .recent { return "Keeps the conversations you open" }
+        if content.running { return content.total > 0 ? "Saving \(content.done) of \(content.total)" : "Checking for new mail\u{2026}" }
+        if let failure = content.error { return failure }
+        if content.waitingForWiFi { return "Mail up to date \u{00B7} attachments wait for Wi-Fi" }
+        if let last = content.lastSynced { return "Up to date \u{00B7} " + last.formatted(date: .omitted, time: .shortened) }
+        return "Syncs automatically while the app is open"
     }
 
     private var choice: Binding<Choice> {
@@ -221,7 +236,14 @@ struct OfflineSettingsView: View {
     }
 
     @MainActor private func refreshUsage() async {
-        do { usage = try await ConversationCache.shared.usage(session: server.token) }
-        catch { self.error = error.localizedDescription }
+        if let value = try? await ConversationCache.shared.usage(session: server.token) { usage = value }
+    }
+
+    private func set(_ mode: MailIndexMode) {
+        changing = true
+        Task {
+            await sync.setMode(mode)
+            changing = false
+        }
     }
 }
