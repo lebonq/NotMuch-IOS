@@ -87,7 +87,7 @@ final class ScreenshotTests: XCTestCase {
         let message = row("Studio North", in: app)
         XCTAssertTrue(message.waitForExistence(timeout: 15))
         message.tap()
-        XCTAssertTrue(element("Connect to the server to open this message.", in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(element("This message isn’t saved on this iPhone. Connect to the server to open it.", in: app).waitForExistence(timeout: 10))
     }
 
     private func captureBothThemes(_ screen: Screen) throws {
