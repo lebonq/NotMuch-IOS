@@ -50,6 +50,13 @@ jobs:
           xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \
             -destination "id=$SIMULATOR" -derivedDataPath TestBuild \
             -only-testing:NotMuchRustIOSTests CODE_SIGNING_ALLOWED=NO "$TEST_ACTION"
+      - name: Verify the offline list cold start
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \
+            -destination "id=$SIMULATOR" -derivedDataPath TestBuild \
+            -only-testing:NotMuchRustIOSUITests/ScreenshotTests/testOfflineListColdStart \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
       - name: Capture screens from UI fixtures
         id: capture
         if: github.event_name == 'workflow_dispatch'

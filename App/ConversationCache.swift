@@ -261,6 +261,22 @@ actor ConversationCache {
 
     // MARK: Clearing
 
+    private var removedLegacyContent = false
+
+    func removeLegacyContent() throws {
+        guard !removedLegacyContent else { return }
+        let manager = FileManager.default
+        for folder in [Folder.conversations, .attachments] {
+            for url in [Self.base.appending(path: folder.rawValue), URL.cachesDirectory.appending(path: folder.legacyName)]
+                where manager.fileExists(atPath: url.path) {
+                try manager.removeItem(at: url)
+            }
+        }
+        decoded = [:]
+        manifests = [:]
+        removedLegacyContent = true
+    }
+
     func invalidate(session: String) throws {
         invalidated.insert(hash(session))
         try clear(session: session)

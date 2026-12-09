@@ -7,7 +7,6 @@ struct ConversationReader: View {
     let onSessionExpired: (MailError) -> Void
     let onCompose: ((String, String) -> Void)?
 
-    var cached: MailConversation?
     var preferences = ReaderPreferences()
     var canWrite = false
     var durable = false
@@ -29,7 +28,6 @@ struct ConversationReader: View {
     /// The conversation as loaded; `conversation` adds changes still waiting for the server.
     @State private var loadedConversation: MailConversation?
     @ObservedObject private var journal = OfflineJournal.shared
-    @State private var cacheWarning: String?
     @State private var error: String?
     @State private var loading = false
     @State private var conversationIsOffline = false
@@ -74,9 +72,6 @@ struct ConversationReader: View {
                         Button("Undo last change") { Task { await undo(undoToken) } }
                             .disabled(mutating)
                             .padding(.top, 8)
-                    }
-                    if let cacheWarning {
-                        Text(cacheWarning).font(.footnote).foregroundStyle(Color.nmMuted).padding(.top, 8)
                     }
                     if let conversation {
                         if conversation.skipped > 0 {
@@ -346,41 +341,24 @@ struct ConversationReader: View {
 
     @MainActor private func load() async {
         guard !loading else { return }
-        if let cached {
-            loadedConversation = cached
-            conversationIsOffline = true
-            cacheWarning = "Saved for offline reading"
-            return
-        }
         loading = true
         error = nil
         defer { loading = false }
         do {
-            let (opened, data, stamp) = try await server.conversation(id: selected.threadId)
+            let (opened, _, stamp) = try await server.conversation(id: selected.threadId)
             guard !Task.isCancelled else { return }
             loadedConversation = opened
             revision = stamp
             conversationIsOffline = false
-            cacheWarning = nil
-            do { try await ConversationCache.shared.store(data, threadID: opened.id, session: server.token) }
-            catch { cacheWarning = "This conversation couldn’t be saved for offline reading." }
         } catch {
             guard !Task.isCancelled else { return }
             if let failure = error as? MailError, failure.expired {
                 onSessionExpired(failure)
                 return
             }
-            if error is URLError {
-                do {
-                    if let saved = try await ConversationCache.shared.read(threadID: selected.threadId, session: server.token) {
-                        loadedConversation = saved
-                        conversationIsOffline = true
-                        cacheWarning = "Offline copy. Pull down to retry the server."
-                        return
-                    }
-                } catch {
-                    cacheWarning = "The offline copy couldn’t be read."
-                }
+            if OfflineMailbox.isUnreachable(error) {
+                self.error = "Connect to the server to open this message."
+                return
             }
             self.error = error.localizedDescription
         }
@@ -415,7 +393,7 @@ struct ConversationReader: View {
     /// labels it already knows (coloured ones and those on the conversation).
     /// Account addresses, so the recipient line can say "you"; failures just leave names as is.
     @MainActor private func loadIdentities() async {
-        guard !conversationIsOffline, cached == nil,
+        guard !conversationIsOffline,
               let accounts: [ManagedAccount] = try? await server.get(["accounts"]) else { return }
         myAddresses = Set(accounts.compactMap { $0.email?.lowercased() }.filter { !$0.isEmpty })
     }
@@ -479,13 +457,11 @@ struct ConversationReader: View {
 
     /// Fetches the conversation again while a mutation holds `mutating`.
     @MainActor private func reload() async {
-        guard cached == nil else { return }
         do {
-            let (opened, data, stamp) = try await server.conversation(id: selected.threadId)
+            let (opened, _, stamp) = try await server.conversation(id: selected.threadId)
             loadedConversation = opened
             revision = stamp
             conversationIsOffline = false
-            try? await ConversationCache.shared.store(data, threadID: opened.id, session: server.token)
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
         }
@@ -527,7 +503,6 @@ private struct ReaderCard: View {
     @State private var downloadError: String?
     @State private var downloading = false
     /// Indices of this message's attachments saved on this iPhone.
-    @State private var savedAttachments: Set<Int> = []
     @State private var attachmentsExpanded = false
     @State private var recipientsExpanded = false
 
@@ -582,48 +557,6 @@ private struct ReaderCard: View {
         .onChange(of: findActive) { _, _ in reportTextFind() }
         .task(id: expanded) {
             guard expanded, !message.details.attachments.isEmpty else { return }
-            savedAttachments = await ConversationCache.shared.savedAttachments(
-                threadID: message.summary.threadId, messageID: message.id, session: server.token)
-        }
-    }
-
-    @ViewBuilder private var header: some View {
-        if expanded {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(sender).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.nmText).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(MailStyle.listDate(message.summary.date))
-                    .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        } else {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(sender).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.nmText).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(MailStyle.listDate(message.summary.date))
-                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
-                }
-                Text(message.foldedBody.replacingOccurrences(of: "\n", with: " "))
-                    .font(.system(size: 14)).foregroundStyle(Color.nmMuted).lineLimit(1)
-            }
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 57, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-    }
-
-    private var expandedContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            recipients
-            if downloading { ProgressView("Opening attachment") }
-            if let downloadError { Text(downloadError).foregroundStyle(Color.nmError) }
-            if message.hasHtml, !offline, !preferText {
-                FormattedMessageView(
-                    server: server, id: message.id, onSessionExpired: onSessionExpired,
-                    find: find, findActive: findActive && expanded
-                )
             } else {
                 plainText
             }
@@ -668,7 +601,7 @@ private struct ReaderCard: View {
     }
 
     private func attachmentRow(_ attachment: MailAttachment) -> some View {
-        let saved = savedAttachments.contains(attachment.index)
+        let saved = false
         let available = saved || !offline
         let name = attachment.name.isEmpty ? "Attachment" : attachment.name
         return Button {
@@ -747,22 +680,8 @@ private struct ReaderCard: View {
         return size
     }
 
-    /// Opens a saved copy when there is one; otherwise downloads it and keeps it (up to
-    /// 10 MB) for offline reading.
     @MainActor private func download(_ attachment: MailAttachment) async {
-        let cache = ConversationCache.shared
-        let thread = message.summary.threadId
-        let name = attachment.name
-        if let data = await cache.attachment(threadID: thread, messageID: message.id, index: attachment.index, session: server.token) {
-            do { preview = try await Task.detached { try DownloadedAttachment(data: data, name: name) }.value }
-            catch { downloadError = error.localizedDescription }
-            return
-        }
-        if let data = await download(path: ["messages", message.id, "attachments", String(attachment.index)], name: name),
-           data.count <= ConversationCache.maxAttachmentBytes {
-            try? await cache.storeAttachment(data, threadID: thread, messageID: message.id, index: attachment.index, session: server.token)
-            savedAttachments.insert(attachment.index)
-        }
+        await download(path: ["messages", message.id, "attachments", String(attachment.index)], name: attachment.name)
     }
 
     @discardableResult
@@ -777,7 +696,7 @@ private struct ReaderCard: View {
             return data
         } catch {
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
-            else if OfflineMailbox.isUnreachable(error) { downloadError = "This attachment isn’t saved on this iPhone. Open it again with a connection." }
+            else if OfflineMailbox.isUnreachable(error) { downloadError = "Connect to the server to open this attachment." }
             else { downloadError = error.localizedDescription }
             return nil
         }

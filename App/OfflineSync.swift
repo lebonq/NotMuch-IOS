@@ -1,0 +1,162 @@
+import Foundation
+import Network
+import SwiftUI
+
+@MainActor
+final class OfflineSync: ObservableObject {
+    static let shared = OfflineSync()
+
+    @Published private(set) var status = MailIndexStatus()
+    @Published private(set) var running = false
+    @Published private(set) var error: String?
+    @Published private(set) var supported: Bool?
+    @Published private(set) var refreshed = 0
+
+    private var server: MailServer?
+    private var onSessionExpired: ((MailError) -> Void)?
+    private var task: Task<Void, Never>?
+    private var generation = 0
+    private var again = false
+    private let monitor = NWPathMonitor()
+    private var online = true
+
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            Task { @MainActor in
+                guard let self else { return }
+                let reconnected = online && !self.online
+                self.online = online
+                if reconnected { self.start() }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "offline-mail.network"))
+    }
+
+    func configure(server: MailServer?, onSessionExpired: ((MailError) -> Void)?) {
+        if server?.token != self.server?.token || server?.origin != self.server?.origin {
+            stop()
+            supported = nil
+            error = nil
+            status = MailIndexStatus()
+        }
+        if let server { OfflineJournal.shared.bind(origin: server.origin) }
+        self.server = server
+        self.onSessionExpired = onSessionExpired
+    }
+
+    func stop() {
+        generation += 1
+        again = false
+        task?.cancel()
+        task = nil
+        running = false
+    }
+
+    func setMode(_ mode: MailIndexMode) async {
+        guard let server else { return }
+        stop()
+        let current = generation
+        do {
+            let newStatus = try await MailIndex.shared.setMode(mode, server: server)
+            guard current == generation else { return }
+            status = newStatus
+            error = nil
+            refreshed += 1
+            if mode == .enabled { start() }
+        } catch {
+            if current == generation { self.error = error.localizedDescription }
+        }
+    }
+
+    func start() {
+        guard let server else { return }
+        guard !running else {
+            again = true
+            return
+        }
+        running = true
+        error = nil
+        let current = generation
+        task = Task {
+            defer {
+                if generation == current {
+                    running = false
+                    task = nil
+                    if again {
+                        again = false
+                        start()
+                    }
+                }
+            }
+            do {
+                try await ConversationCache.shared.removeLegacyContent()
+                let saved = try await MailIndex.shared.status(server)
+                guard generation == current else { return }
+                status = saved
+                guard online else { return }
+                let caps: MailCapabilities = try await server.get(["capabilities"])
+                try Task.checkCancellation()
+                supported = caps.features.contains("mail_index")
+                OfflineJournal.shared.setFeatures(caps.features)
+                if supported == true {
+                    let initial = try await MailIndex.shared.checkpoint(server)
+                    if initial.mode == .enabled {
+                        try await download(server, generation: current)
+                    }
+                }
+                try Task.checkCancellation()
+                await OfflineJournal.shared.replay(server: server, onSessionExpired: onSessionExpired)
+                guard generation == current else { return }
+                if supported == true, status.mode == .enabled { refreshed += 1 }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == current else { return }
+                if let failure = error as? MailError, failure.expired { onSessionExpired?(failure) }
+                else if !OfflineMailbox.isUnreachable(error) { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func download(_ server: MailServer, generation current: Int) async throws {
+        var resets = 0
+        while !Task.isCancelled, generation == current {
+            let checkpoint = try await MailIndex.shared.checkpoint(server)
+            guard checkpoint.mode == .enabled else { return }
+            let response: Data
+            if let cursor = checkpoint.live {
+                (response, _) = try await server.request(["mail-index", "changes"], query: [.init(name: "cursor", value: cursor)])
+            } else {
+                let query = [URLQueryItem(name: "cursor", value: checkpoint.staging), URLQueryItem(name: "after", value: checkpoint.next)]
+                    .filter { $0.value != nil }
+                (response, _) = try await server.request(["mail-index", "snapshot"], query: query)
+            }
+            try Task.checkCancellation()
+            let reply = try MailServer.decode(MailIndexReply.self, from: response)
+            if reply.status == .reset {
+                resets += 1
+                if resets > 2 { throw MailError("The offline list changed while downloading. Retry the download.") }
+            }
+            OfflineJournal.shared.noteStore(reply.store)
+            let more = try await MailIndex.shared.apply(reply, server: server, expected: checkpoint)
+            let saved = try await MailIndex.shared.status(server)
+            guard generation == current else { return }
+            status = saved
+            if !more { return }
+        }
+    }
+
+    func runInBackground(server: MailServer) async {
+        if self.server?.token != server.token || self.server?.origin != server.origin {
+            configure(server: server, onSessionExpired: nil)
+        }
+        if task == nil { start() }
+        guard let task else { return }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { @MainActor in OfflineSync.shared.stop() }
+        }
+    }
+}

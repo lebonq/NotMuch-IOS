@@ -52,6 +52,44 @@ final class ScreenshotTests: XCTestCase {
     func testNotifications() throws { try captureBothThemes(.notifications) }
     func testToast() throws { try captureBothThemes(.toast) }
 
+    func testOfflineListColdStart() throws {
+        let fixture = try fixtureText(for: .inbox)
+        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(fixture.utf8)) as? [String: Any])
+        var routes = try XCTUnwrap(document["routes"] as? [String: [String: Any]])
+        var capabilities = try XCTUnwrap(routes["GET /capabilities"]?["json"] as? [String: Any])
+        capabilities["features"] = (capabilities["features"] as? [String] ?? []) + ["mail_index"]
+        routes["GET /capabilities"] = ["json": capabilities]
+        let search = try XCTUnwrap(routes["GET /search"]?["json"] as? [String: Any])
+        var messages = try XCTUnwrap(search["messages"] as? [[String: Any]])
+        for index in messages.indices { messages[index]["accounts"] = [] as [String] }
+        routes["GET /mail-index/snapshot"] = ["json": [
+            "status": "page", "store": "fixture", "cursor": "fixture:0", "total": messages.count, "messages": messages,
+        ]]
+        routes["GET /mail-index/changes"] = ["json": [
+            "status": "page", "store": "fixture", "cursor": "fixture:0", "more": false, "changes": [],
+        ]]
+        document["routes"] = routes
+        let app = XCUIApplication()
+        app.launchEnvironment["NOTMUCH_UI_FIXTURES"] = String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
+        app.launch()
+        XCTAssertTrue(element("Studio North", in: app).waitForExistence(timeout: 15))
+        try openSettingsLink("Offline mail", in: app)
+        XCTAssertTrue(element("Last synced", in: app).waitForExistence(timeout: 15))
+        app.terminate()
+
+        for path in ["GET /search", "GET /capabilities", "GET /threads/*"] {
+            routes[path] = ["unreachable": true]
+        }
+        document["routes"] = routes
+        app.launchEnvironment["NOTMUCH_UI_FIXTURES"] = String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
+        app.launch()
+        defer { app.terminate() }
+        let message = row("Studio North", in: app)
+        XCTAssertTrue(message.waitForExistence(timeout: 15))
+        message.tap()
+        XCTAssertTrue(element("Connect to the server to open this message.", in: app).waitForExistence(timeout: 10))
+    }
+
     private func captureBothThemes(_ screen: Screen) throws {
         let fixtures = try fixtureText(for: screen)
         for theme in ["light", "dark"] {

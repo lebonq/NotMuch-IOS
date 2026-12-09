@@ -9,6 +9,8 @@ targets:
     sources:
       - path: App
         excludes: [Info.plist]
+    dependencies:
+      - sdk: libsqlite3.tbd
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.notmuchrust.ios

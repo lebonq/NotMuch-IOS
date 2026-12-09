@@ -81,17 +81,20 @@ private struct InboxView: View {
         catch let failure as MailError where failure.expired {}
         catch { notice = "Server sign-out could not be confirmed. This iPhone was disconnected. \(error.localizedDescription)" }
         try SessionStore.clear()
-        OfflineSync.shared.configure(server: nil, pageSize: 50, onSessionExpired: nil)
+        OfflineSync.shared.configure(server: nil, onSessionExpired: nil)
         await MailNotifier.shared.forget()
         self.server = nil
         self.error = notice
-        do { try await ConversationCache.shared.invalidate(session: server.token) }
+        do {
+            _ = try await MailIndex.shared.setMode(.off, server: server)
+            try await ConversationCache.shared.invalidate(session: server.token)
+        }
         catch { self.error = [notice, "Offline copies could not be cleared."].compactMap { $0 }.joined(separator: " ") }
     }
 
     private func expireSession(_ failure: MailError) {
         guard let expiredSession = server?.token else { return }
-        OfflineSync.shared.configure(server: nil, pageSize: 50, onSessionExpired: nil)
+        OfflineSync.shared.configure(server: nil, onSessionExpired: nil)
         server = nil
         do {
             try SessionStore.clear()

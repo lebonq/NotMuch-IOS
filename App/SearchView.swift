@@ -128,7 +128,6 @@ struct SearchView: View {
     /// Results from mail saved on this iPhone, when the server cannot be reached.
     @State private var offlineRows: [MailboxRow]?
     @ObservedObject private var journal = OfflineJournal.shared
-    @State private var savedConversations: [String: MailConversation] = [:]
     @State private var savedAnything = false
     @State private var serverLabels: [String] = []
     @State private var labelCounts: [String: Int] = [:]
@@ -244,7 +243,6 @@ struct SearchView: View {
                 ConversationReader(
                     server: server, selected: message, tagColors: tagColors,
                     onSessionExpired: onSessionExpired, onCompose: nil,
-                    cached: offline ? savedConversations[message.threadId] : nil,
                     preferences: readerPreferences,
                     canWrite: canWrite && (!offline || journal.available), durable: durable,
                     knownLabels: knownLabels,
@@ -397,9 +395,7 @@ struct SearchView: View {
                 } else {
                     OfflineStateView(
                         title: savedAnything ? "No saved mail matches" : "You’re offline",
-                        message: savedAnything
-                            ? "Without a connection, search looks only in mail saved on this iPhone. Try again once the server is reachable."
-                            : OfflineText.emptyMessage(savedAnything: false, place: "this search"),
+                        message: "Connect to the server to run this search. Saved mailboxes and labels are available in Mail.",
                         onRetry: { Task { await run(searchedQuery) } }
                     )
                     .listRowSeparator(.hidden)
@@ -675,7 +671,6 @@ struct SearchView: View {
                 guard generation == mine else { return }
                 if paged.append(snapshot) {
                     offlineRows = nil
-                    savedConversations = [:]
                     results = paged
                     elapsed = Date().timeIntervalSince(started)
                     recent = RecentQueries.push(requested, into: recent)
@@ -695,18 +690,10 @@ struct SearchView: View {
         }
     }
 
-    /// Without the server, searches the conversations saved on this iPhone.
     @MainActor private func searchSaved(_ scope: SearchScope, generation mine: Int) async {
-        let session = server.token
-        let saved = ((try? await ConversationCache.shared.saved(session: session))?.conversations ?? []).map { journal.overlay($0) }
-        let remembered = await ConversationCache.shared.remembered(key: OfflineMailbox.key(scope), session: session)
-        let membership = await ConversationCache.shared.membership(session: session)
         guard generation == mine else { return }
-        savedConversations = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        savedAnything = !saved.isEmpty
-        offlineRows = OfflineMailbox.rows(saved, scope: scope, remembered: remembered, membership: membership)
-        recent = RecentQueries.push(scope.query, into: recent)
-        UserDefaults.standard.set(recent, forKey: recentKey)
+        offlineRows = []
+        savedAnything = false
     }
 
     /// Starts loading the next page while the last rows are still ahead, so scrolling never

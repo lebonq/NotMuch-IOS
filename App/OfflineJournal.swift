@@ -6,8 +6,8 @@ import Foundation
 /// The operation ID is fixed when the change is recorded and sent as `Idempotency-Key`
 /// on every delivery, so a delivery whose answer was lost is safe to send again: the
 /// server returns its stored result (`logical_replay` is idempotent).
-struct JournalEntry: Codable, Identifiable, Equatable {
-    enum State: String, Codable { case pending, rejected, unconfirmed }
+struct JournalEntry: Codable, Identifiable, Equatable, Sendable {
+    enum State: String, Codable, Sendable { case pending, rejected, unconfirmed }
 
     var id: String
     /// `["tags"]` or `["actions", name]`.
@@ -30,6 +30,7 @@ struct JournalEntry: Codable, Identifiable, Equatable {
     var error: String?
     /// When the iPhone last had the server's labels, so later server changes are known.
     var observedAt: Date? = nil
+    var store: String? = nil
     /// Checked against the server before its first delivery; never changed after.
     var resolved: Bool? = nil
     /// Conflicts where this change wins, reported once it is delivered.
@@ -49,7 +50,7 @@ struct JournalEntry: Codable, Identifiable, Equatable {
 /// A label the iPhone set while the server changed it too. The more recent change wins
 /// when the server can tell when it changed the label; otherwise the iPhone's. The user
 /// may switch to the other version.
-struct JournalConflict: Codable, Identifiable, Equatable {
+struct JournalConflict: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let messageID: String
     let threadID: String
@@ -178,11 +179,23 @@ final class OfflineJournal: ObservableObject {
     /// Offline changes can be recorded: the server is known to take logical replays.
     var available: Bool { origin != nil && logicalReplay == true }
 
+    func noteStore(_ store: String) {
+        let replaced = entries.indices.filter {
+            entries[$0].state == .pending && entries[$0].store.map { $0 != store } == true
+        }
+        guard !replaced.isEmpty else { return }
+        for index in replaced {
+            entries[index].state = .rejected
+            entries[index].error = "The mail store was replaced. Review this edit against the current mailbox."
+        }
+        save()
+    }
+
     // MARK: Recording
 
     /// Records a change made without the server. `summaries` are the messages as shown.
     func record(path: [String], ids: [String], add: [String] = [], remove: [String] = [],
-                summaries: [MailSummary], label: String) throws {
+                summaries: [MailSummary], label: String, store: String? = nil) throws {
         guard available else {
             throw MailError("This server can’t take changes made offline. Try again once it is reachable.")
         }
@@ -202,10 +215,10 @@ final class OfflineJournal: ObservableObject {
                 subjects[id] = known[id]?.subject
             }
             entries.append(JournalEntry(
-                id: UUID().uuidString.lowercased(), path: path, ids: chunk,
+                id: UUID().uuidString.lowercased(), path: store == nil ? path : ["tags"], ids: chunk,
                 add: effect.add, remove: effect.remove,
                 observed: observed, threads: threads, subjects: subjects,
-                label: label, createdAt: Date(), observedAt: lastContact
+                label: label, createdAt: Date(), observedAt: lastContact, store: store
             ))
         }
         save()
@@ -336,7 +349,7 @@ final class OfflineJournal: ObservableObject {
         defer { if sent { delivered += 1 } }
         queue: while let index = entries.firstIndex(where: { $0.state == .pending }) {
             let entry = entries[index]
-            if entry.attempts == 0, entry.resolved != true {
+            if entry.store == nil, entry.attempts == 0, entry.resolved != true {
                 // Read the server's labels first: they are what this change may replace.
                 // Before the first delivery only, so the request never changes once sent.
                 let own = Set(ownOperations).union(entries.map(\.id))
@@ -354,15 +367,15 @@ final class OfflineJournal: ObservableObject {
             do {
                 let result = try await Self.send(entry, server: server)
                 sent = true
-                let errors = result.updates.flatMap(\.errors)
-                if errors.isEmpty {
+                let issue = result.issue(expected: entry.ids)
+                if issue == nil {
                     entries.removeAll { $0.id == entry.id }
                     conflicts += entry.found ?? []
                     ownOperations = Array((ownOperations + [entry.id]).suffix(500))
                     save()
                     continue queue
                 }
-                outcome = .rejected(errors.joined(separator: "\n"), stop: false)
+                outcome = .rejected(issue ?? "The server could not apply the change.", stop: false)
             } catch {
                 outcome = Self.classify(error)
             }
@@ -437,6 +450,7 @@ final class OfflineJournal: ObservableObject {
 
     nonisolated private static func send(_ entry: JournalEntry, server: MailServer) async throws -> MutationResult {
         var body: [String: Any] = ["ids": entry.ids, "logical_replay": true]
+        if let store = entry.store { body["store_uuid"] = store }
         if !entry.isAction {
             body["add"] = entry.add
             body["remove"] = entry.remove
@@ -554,7 +568,7 @@ final class OfflineJournal: ObservableObject {
                 observed: entry.observed.filter { ids.contains($0.key) },
                 threads: entry.threads.filter { ids.contains($0.key) },
                 subjects: entry.subjects.filter { ids.contains($0.key) },
-                label: entry.label, createdAt: entry.createdAt, observedAt: entry.observedAt
+                label: entry.label, createdAt: entry.createdAt, observedAt: entry.observedAt, store: entry.store
             )
             part.resolved = true
             let found = deferred.filter { ids.contains($0.messageID) }
