@@ -22,8 +22,9 @@ delivery and review. Older servers continue to support online browsing.
 **Changes made offline.** Label changes, read/unread and archive apply to the
 selected messages in the offline list. The journal keeps each change with a
 stable operation ID and replays its explicit label additions and removals when
-the server returns. Failed edits remain available for review. Moving mail to a
-folder and sending require a connection.
+the server returns. If the server keeps label history, the most recent change
+to the same label wins. Conflicts and failed edits remain available for review.
+Moving mail to a folder and sending require a connection.
 **Disconnect** asks whether to keep changes not yet sent (they are sent the next time
 this iPhone connects to the same server) or discard them.
 

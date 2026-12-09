@@ -114,7 +114,10 @@ final class OfflineSync: ObservableObject {
                     }
                 }
                 guard generation == current else { return }
-                if supported == true, status.mode == .enabled { refreshed += 1 }
+                if supported == true, status.mode == .enabled {
+                    if let synced = status.synced { OfflineJournal.shared.noteContact(synced) }
+                    refreshed += 1
+                }
             } catch is CancellationError {
                 return
             } catch {

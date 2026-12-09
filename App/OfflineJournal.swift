@@ -349,7 +349,7 @@ final class OfflineJournal: ObservableObject {
         defer { if sent { delivered += 1 } }
         queue: while let index = entries.firstIndex(where: { $0.state == .pending }) {
             let entry = entries[index]
-            if entry.store == nil, entry.attempts == 0, entry.resolved != true {
+            if entry.attempts == 0, entry.resolved != true {
                 // Read the server's labels first: they are what this change may replace.
                 // Before the first delivery only, so the request never changes once sent.
                 let own = Set(ownOperations).union(entries.map(\.id))
@@ -472,6 +472,9 @@ final class OfflineJournal: ObservableObject {
             scope.query = chunk.map { "id:\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " or ")
             scope.threaded = false
             let snapshot = try await server.search(scope, page: 0, size: 100)
+            if let store = entry.store, snapshot.revision.split(separator: ":").first.map(String.init) != store {
+                throw MailError("The mail store was replaced. Review this edit against the current mailbox.")
+            }
             for message in snapshot.page.messages { current[message.id] = message.tags }
         }
         var timeline: JournalTimeline?
