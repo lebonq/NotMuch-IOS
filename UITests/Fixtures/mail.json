@@ -424,6 +424,26 @@
     "delivery": "unsent"
    }
   },
+  "PUT /drafts/*": {
+   "json": {
+    "id": "draft@example.test",
+    "version": 1,
+    "account": "Personal",
+    "to": "camille@example.test",
+    "cc": "",
+    "bcc": "",
+    "subject": "Re: Project update",
+    "body": "Hi Camille,\n\nThe second option looks good to me.\n\nAlex\n\nOn Wed 18 Nov, Camille Laurent wrote:\n> Thanks! I prefer the second option.",
+    "body_format": "plain",
+    "attachments": [],
+    "status": "draft",
+    "error": null,
+    "in_reply_to": null,
+    "source_message": null,
+    "source_status": null,
+    "delivery": "unsent"
+   }
+  },
   "POST /compose/*": {
    "json": {
     "draft": {

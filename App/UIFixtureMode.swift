@@ -61,7 +61,8 @@ final class UIFixtureProtocol: URLProtocol {
         } else if let entry, let json = entry["json"] {
             headers["Content-Type"] = "application/json"
             let answer = Self.metadataAnswer(for: request, fallback: json)
-                ?? Self.actionAnswer(for: request, fallback: json) ?? json
+                ?? Self.actionAnswer(for: request, fallback: json)
+                ?? Self.draftSaveAnswer(for: request, fallback: json) ?? json
             body = (try? JSONSerialization.data(withJSONObject: answer, options: [.fragmentsAllowed])) ?? Data()
         } else {
             status = 404
@@ -105,6 +106,16 @@ final class UIFixtureProtocol: URLProtocol {
               let ids = object["ids"] as? [String] else { return nil }
         var result = fallback as? [String: Any] ?? [:]
         result["updates"] = ids.map { ["id": $0, "errors": [String]()] as [String: Any] }
+        return result
+    }
+
+    /// `PUT /drafts/*` (autosave) answers with the saved fields echoed back, so typing is kept.
+    private static func draftSaveAnswer(for request: URLRequest, fallback: Any) -> Any? {
+        guard request.httpMethod == "PUT", request.url?.path.contains("/drafts/") == true,
+              let data = requestBody(request),
+              let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var result = fallback as? [String: Any] ?? [:]
+        for (key, value) in fields { result[key] = value }
         return result
     }
 
