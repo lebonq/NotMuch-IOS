@@ -245,7 +245,7 @@ final class ScreenshotTests: XCTestCase {
                 let suggestion = button(containing: "studio@example.test", in: app)
                 // Contacts and mail history load after launch; the first launch can be slow.
                 _ = suggestion.waitForExistence(timeout: 25)
-                capture("\(theme)-composeToSuggestions", when: suggestion)
+                capture("\(theme)-composeToSuggestions", when: suggestion, needsHittable: false)
                 // Picking the suggestion is only housekeeping for the next captures: when the card
                 // already closed (autosave re-renders can drop focus), clear the typed text instead.
                 if suggestion.exists, suggestion.isHittable {
