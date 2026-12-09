@@ -95,18 +95,24 @@ final class OfflineSync: ObservableObject {
                 guard generation == current else { return }
                 status = saved
                 guard online else { return }
-                let caps: MailCapabilities = try await server.get(["capabilities"])
+                let (data, response) = try await server.request(["capabilities"])
+                let caps = try MailServer.decode(MailCapabilities.self, from: data)
                 try Task.checkCancellation()
                 supported = caps.features.contains("mail_index")
                 OfflineJournal.shared.setFeatures(caps.features)
+                if supported == true,
+                   let stamp = response.value(forHTTPHeaderField: "X-Db-Revision"),
+                   let store = stamp.split(separator: ":").first {
+                    OfflineJournal.shared.noteStore(String(store))
+                }
+                await OfflineJournal.shared.replay(server: server, onSessionExpired: onSessionExpired)
+                try Task.checkCancellation()
                 if supported == true {
                     let initial = try await MailIndex.shared.checkpoint(server)
                     if initial.mode == .enabled {
                         try await download(server, generation: current)
                     }
                 }
-                try Task.checkCancellation()
-                await OfflineJournal.shared.replay(server: server, onSessionExpired: onSessionExpired)
                 guard generation == current else { return }
                 if supported == true, status.mode == .enabled { refreshed += 1 }
             } catch is CancellationError {

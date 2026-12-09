@@ -181,10 +181,10 @@ struct MailboxView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            offlineSync.start()
             await checkArrivals()
             await refreshSyncStatus()
             if loadedPage >= 0 || offline { await load(reset: true, preservePages: true) }
-            OfflineSync.shared.start()
             await followRevisions()
         }
         .onReceive(notificationRouter.$target) { target in
@@ -1259,9 +1259,9 @@ struct MailboxView: View {
             do {
                 try await server.watchRevisions(newMail: { await checkArrivals() }) { announced in
                     liveWarning = nil
+                    // The initial event also resumes downloads after reconnecting.
+                    offlineSync.start()
                     guard announced != revision else { return }
-                    // New mail on the server: bring the saved period up to date too.
-                    OfflineSync.shared.start()
                     if loading { pendingRevision = announced }
                     else { await load(reset: true, preservePages: true) }
                 }
