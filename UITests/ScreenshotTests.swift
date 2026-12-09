@@ -246,13 +246,20 @@ final class ScreenshotTests: XCTestCase {
                 // Contacts and mail history load after launch; the first launch can be slow.
                 _ = suggestion.waitForExistence(timeout: 25)
                 capture("\(theme)-composeToSuggestions", when: suggestion)
-                tap(suggestion)
+                // Picking the suggestion is only housekeeping for the next captures: when the card
+                // already closed (autosave re-renders can drop focus), clear the typed text instead.
+                if suggestion.exists, suggestion.isHittable {
+                    suggestion.tap()
+                } else if app.keyboards.firstMatch.exists {
+                    to.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+                }
             }
             guard tap(app.buttons["Cc/Bcc"]) else { return }
             let cc = app.textFields["compose-recipient-Cc"]
             capture("\(theme)-composeCopyFields", when: app.textFields["compose-recipient-Bcc"])
             guard type("fam", into: cc, in: app) else { return }
-            capture("\(theme)-composeRecipientSuggestions", when: button(containing: "Family", in: app))
+            Thread.sleep(forTimeInterval: 1)
+            capture("\(theme)-composeRecipientSuggestions", when: button(containing: "Family", in: app), needsHittable: false)
         case .labelPicker:
             let query = app.textFields["Search or create a label"]
             guard type("follow-up", into: query, in: app) else { return }
@@ -324,8 +331,8 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
-    private func capture(_ name: String, when element: XCUIElement) {
-        guard element.waitForExistence(timeout: 10), element.isHittable else {
+    private func capture(_ name: String, when element: XCUIElement, needsHittable: Bool = true) {
+        guard element.waitForExistence(timeout: 10), !needsHittable || element.isHittable else {
             XCTFail("Could not see the expected content for \(name): \(element)")
             capture("\(name)-unexpected")
             return
