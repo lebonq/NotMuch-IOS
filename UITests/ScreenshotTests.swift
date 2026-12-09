@@ -5,10 +5,11 @@ import XCTest
 /// Attachments are named `<theme>-<screen>` like the PWA captures, for side-by-side review.
 final class ScreenshotTests: XCTestCase {
     private enum Screen: String, CaseIterable {
-        case inbox, mailboxes, reader, labels, compose, outbox, settings
+        case inbox, inboxUnread, mailboxes, reader, labels, compose, outbox, settings
         case details, move, labelManager, labelFilter, smartFolders, contacts, accounts, movesReview
         case search, labelPicker, offline, connect, newsletter, attachments
         case searchFromPrefix, searchEmpty, searchError, searchOffline, composeReply, composeDialogs
+        case notifications, toast
 
         /// Search states whose fixture leaves the inbox empty or failing.
         var startsWithoutInbox: Bool { [.searchEmpty, .searchError, .searchOffline].contains(self) }
@@ -21,6 +22,7 @@ final class ScreenshotTests: XCTestCase {
 
     // One test per screen, so a failed navigation step never hides the other screens.
     func testInbox() throws { try captureBothThemes(.inbox) }
+    func testInboxUnread() throws { try captureBothThemes(.inboxUnread) }
     func testMailboxes() throws { try captureBothThemes(.mailboxes) }
     func testReader() throws { try captureBothThemes(.reader) }
     func testLabels() throws { try captureBothThemes(.labels) }
@@ -47,6 +49,8 @@ final class ScreenshotTests: XCTestCase {
     func testSearchOffline() throws { try captureBothThemes(.searchOffline) }
     func testComposeReply() throws { try captureBothThemes(.composeReply) }
     func testComposeDialogs() throws { try captureBothThemes(.composeDialogs) }
+    func testNotifications() throws { try captureBothThemes(.notifications) }
+    func testToast() throws { try captureBothThemes(.toast) }
 
     private func captureBothThemes(_ screen: Screen) throws {
         let fixtures = try fixtureText(for: screen)
@@ -92,9 +96,23 @@ final class ScreenshotTests: XCTestCase {
         switch screen {
         case .inbox:
             break
+        case .toast:
+            // Swipe right on a row: the full swipe archives it and offers Undo in a floating toast.
+            let target = row("Studio North", in: app)
+            XCTAssertTrue(target.waitForExistence(timeout: 10), "Row missing")
+            target.swipeRight(velocity: .fast)
+            // A partial swipe only reveals the Archive button: tap it.
+            let archive = app.buttons["Archive"]
+            if !app.buttons["Undo"].waitForExistence(timeout: 2), archive.exists { archive.tap() }
+            XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 10), "Undo toast did not show")
+        case .inboxUnread:
+            let chip = app.buttons["Unread"]
+            XCTAssertTrue(chip.waitForExistence(timeout: 5), "Unread chip missing")
+            chip.tap()
+            Thread.sleep(forTimeInterval: 1)
         case .mailboxes:
             app.buttons["Mailboxes and accounts"].tap()
-            XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
+            XCTAssertTrue(button(containing: "Projects", in: app).waitForExistence(timeout: 5))
         case .reader:
             row("Studio North", in: app).tap()
             XCTAssertTrue(element("Here are the first sketches for Thursday.", in: app).waitForExistence(timeout: 10))
@@ -113,7 +131,11 @@ final class ScreenshotTests: XCTestCase {
             for _ in 0..<6 where !toggle.exists || !toggle.isHittable { app.swipeUp() }
             XCTAssertTrue(toggle.waitForExistence(timeout: 20), "Attachments row missing")
             toggle.tap()
-            XCTAssertTrue(element("report.pdf", in: app).waitForExistence(timeout: 5), "Attachment list did not expand")
+            XCTAssertTrue(app.buttons["Hide attachments"].waitForExistence(timeout: 5), "Attachment header did not toggle")
+            // The rows are created lazily below the header: scroll them into view.
+            let file = element("report.pdf", in: app)
+            for _ in 0..<4 where !file.exists || !file.isHittable { app.swipeUp() }
+            XCTAssertTrue(file.waitForExistence(timeout: 5), "Attachment list did not expand")
         case .labels:
             app.buttons["Mail options"].tap()
             app.buttons["Select messages"].tap()
@@ -122,10 +144,10 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(rowButton.waitForExistence(timeout: 5), "Row not found")
             // The whole row is one button in selection mode; tapping its centre toggles the selection.
             rowButton.tap()
-            let selected = app.buttons["1 selected"]
-            XCTAssertTrue(selected.waitForExistence(timeout: 5), "Row was not selected")
-            selected.tap()
-            // "1 selected" is a menu: its items appear as buttons once it opens.
+            XCTAssertTrue(element("1 selected", in: app).waitForExistence(timeout: 5), "Row was not selected")
+            XCTAssertTrue(app.buttons["Done"].exists, "Done button missing while selecting")
+            app.buttons["Selection actions"].tap()
+            // The ellipsis menu lists the actions and Labels as buttons once it opens.
             let labelsItem = app.buttons["Labels"].firstMatch
             XCTAssertTrue(labelsItem.waitForExistence(timeout: 5), "Labels item missing from the selection menu")
             labelsItem.tap()
@@ -165,23 +187,26 @@ final class ScreenshotTests: XCTestCase {
         case .details:
             try openMessageAction("Message details…", in: app)
             // The sheet opens on the summary; headers and unsubscribe sit lower (captureRelated).
-            XCTAssertTrue(element("This message", in: app).waitForExistence(timeout: 10), "Details summary missing")
+            XCTAssertTrue(element("THIS MESSAGE", in: app).waitForExistence(timeout: 10), "Details summary missing")
             XCTAssertTrue(element("Message-ID", in: app).waitForExistence(timeout: 10), "Message-ID row missing")
         case .move:
             try openMessageAction("Move to folder…", in: app)
-            let copy = app.switches.firstMatch
+            // Each physical copy is a check row that shows its size, e.g. "Personal, Inbox, 474 KB".
+            let copy = button(containing: "KB", in: app)
             XCTAssertTrue(copy.waitForExistence(timeout: 10), "Copies did not load")
-            // A centre tap on the row does not flip a SwiftUI toggle; tap the knob.
-            copy.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            let folder = row("Personal / Projects", in: app)
+            copy.tap()
+            let folder = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Personal", "Projects")).firstMatch
             XCTAssertTrue(folder.waitForExistence(timeout: 10), "Folders did not load")
             folder.tap()
-            let preview = app.buttons["Preview"]
-            let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: preview)
-            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, "Preview should be enabled")
+            let review = app.buttons["Review"]
+            let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: review)
+            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, "Review should be enabled")
         case .labelManager, .labelFilter:
             try openSettingsLink("Labels", in: app)
             XCTAssertTrue(app.navigationBars["Labels"].waitForExistence(timeout: 10))
+        case .notifications:
+            try openSettingsLink("Notifications", in: app)
+            XCTAssertTrue(app.switches["Announce new mail"].waitForExistence(timeout: 10), "Notification settings did not load")
         case .smartFolders:
             try openSettingsLink("Smart folders", in: app)
             XCTAssertTrue(element("tag:project", in: app).waitForExistence(timeout: 10))
@@ -193,7 +218,7 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(element("alex@work.example.test", in: app).waitForExistence(timeout: 10))
         case .movesReview:
             try openSettingsLink("Moves to review", in: app)
-            XCTAssertTrue(element("No moves to review.", in: app).waitForExistence(timeout: 10))
+            XCTAssertTrue(element("No moves to review", in: app).waitForExistence(timeout: 10))
         }
     }
 
@@ -218,23 +243,33 @@ final class ScreenshotTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 1)
                 to.typeText(" stu")
                 let suggestion = button(containing: "studio@example.test", in: app)
-                capture("\(theme)-composeToSuggestions", when: suggestion)
-                tap(suggestion)
+                // Contacts and mail history load after launch; the first launch can be slow.
+                _ = suggestion.waitForExistence(timeout: 25)
+                capture("\(theme)-composeToSuggestions", when: suggestion, needsHittable: false)
+                // Picking the suggestion is only housekeeping for the next captures: when the card
+                // already closed (autosave re-renders can drop focus), clear the typed text instead.
+                if suggestion.exists, suggestion.isHittable {
+                    suggestion.tap()
+                } else if app.keyboards.firstMatch.exists {
+                    to.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+                }
             }
             guard tap(app.buttons["Cc/Bcc"]) else { return }
             let cc = app.textFields["compose-recipient-Cc"]
             capture("\(theme)-composeCopyFields", when: app.textFields["compose-recipient-Bcc"])
             guard type("fam", into: cc, in: app) else { return }
-            capture("\(theme)-composeRecipientSuggestions", when: button(containing: "Family", in: app))
+            Thread.sleep(forTimeInterval: 1)
+            capture("\(theme)-composeRecipientSuggestions", when: button(containing: "Family", in: app), needsHittable: false)
         case .labelPicker:
-            let query = app.textFields["Find or create a label"]
+            let query = app.textFields["Search or create a label"]
             guard type("follow-up", into: query, in: app) else { return }
-            capture("\(theme)-labelPickerCreate", when: app.buttons["Create “follow-up”"].firstMatch)
+            capture("\(theme)-labelPickerCreate", when: button(containing: "Create new label", in: app))
         case .move:
-            guard tap(app.buttons["Preview"]) else { return }
+            guard tap(app.buttons["Review"]) else { return }
             let confirm = app.buttons["Move 1 copy"]
             guard tap(confirm, scrolling: app) else { return }
-            capture("\(theme)-moveConfirm", when: app.alerts.buttons["Move"].firstMatch)
+            // The confirmation is a bottom sheet titled "Move 1 copy?" with its own primary button.
+            capture("\(theme)-moveConfirm", when: app.staticTexts["Move 1 copy?"])
         case .reader:
             guard tap(app.buttons["Show all recipients"].firstMatch) else { return }
             capture("\(theme)-readerRecipients", when: app.buttons["Hide recipients"].firstMatch)
@@ -250,9 +285,16 @@ final class ScreenshotTests: XCTestCase {
             capture("\(theme)-offlineChanges", when: element("Everything is in sync", in: app))
         case .labelManager:
             guard tap(button(containing: "project", in: app)) else { return }
+            // Rows open the pushed "Edit label" screen; Rename… and Merge into… live under Manage.
+            capture("\(theme)-labelEdit", when: app.navigationBars["Edit label"])
             capture("\(theme)-labelAppearance", when: app.switches["Hide from lists"])
-            guard tap(app.buttons["Rename…"].firstMatch, scrolling: app) else { return }
-            capture("\(theme)-labelRename", when: app.textFields["New label name"])
+            guard tap(button(containing: "Rename", in: app), scrolling: app) else { return }
+            let name = app.textFields["New label name"]
+            capture("\(theme)-labelRenameForm", when: name)
+            // The return key puts the keyboard away so Review is reachable.
+            guard type("projects-2026\n", into: name, in: app) else { return }
+            guard tap(app.buttons["Review"].firstMatch, scrolling: app) else { return }
+            capture("\(theme)-labelRename", when: element("will change", in: app))
         case .smartFolders:
             guard tap(button(containing: "Projects", in: app)) else { return }
             capture("\(theme)-smartFolderEditor", when: app.navigationBars["Edit smart folder"])
@@ -262,6 +304,10 @@ final class ScreenshotTests: XCTestCase {
             guard tap(app.navigationBars["Edit contact"].buttons["Cancel"]),
                   tap(app.buttons["Add"]), tap(app.buttons["Add group"]) else { return }
             capture("\(theme)-contactGroupEditor", when: app.navigationBars["New group"])
+            if tap(app.buttons["Add people from contacts"]) {
+                capture("\(theme)-contactPicker", when: app.navigationBars["Add people"])
+                _ = tap(app.navigationBars["Add people"].buttons.element(boundBy: 0))
+            }
             guard tap(app.navigationBars["New group"].buttons["Cancel"]),
                   tap(app.buttons["Import"], scrolling: app) else { return }
             capture("\(theme)-contactImport", when: app.navigationBars["Import contacts"])
@@ -285,8 +331,8 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
-    private func capture(_ name: String, when element: XCUIElement) {
-        guard element.waitForExistence(timeout: 10), element.isHittable else {
+    private func capture(_ name: String, when element: XCUIElement, needsHittable: Bool = true) {
+        guard element.waitForExistence(timeout: 10), !needsHittable || element.isHittable else {
             XCTFail("Could not see the expected content for \(name): \(element)")
             capture("\(name)-unexpected")
             return
@@ -394,7 +440,7 @@ final class ScreenshotTests: XCTestCase {
             captureSettled(name, showing: "No messages", in: app)
         case .searchError:
             guard type("frm:camille \n", into: field, in: app) else { return }
-            captureSettled(name, showing: "check the query syntax", in: app)
+            captureSettled(name, showing: "Did you mean", in: app)
         case .searchOffline:
             guard type("tag:project \n", into: field, in: app) else { return }
             // Results remembered from an earlier online search show under an offline banner;
@@ -426,12 +472,13 @@ final class ScreenshotTests: XCTestCase {
             return
         }
         if tap(app.buttons["Review & Send"]) {
-            capture("\(theme)-composeSendReview", when: app.buttons["Send"])
+            capture("\(theme)-composeSendReview", when: app.buttons["Send now"])
             dismissDialog(in: app)
         }
-        if tap(app.buttons["Discard draft"], scrolling: app) {
+        if tap(app.buttons["More"]), tap(app.buttons["Discard draft"]) {
             capture("\(theme)-composeDiscard", when: app.buttons["Discard Draft"])
-            dismissDialog(in: app)
+            let keep = app.buttons["Keep editing"]
+            if keep.waitForExistence(timeout: 2) { keep.tap() } else { dismissDialog(in: app) }
         }
         guard tap(app.buttons["Insert"], scrolling: app) else { return }
         capture("\(theme)-composeInsert", when: app.buttons["Meeting follow-up"])

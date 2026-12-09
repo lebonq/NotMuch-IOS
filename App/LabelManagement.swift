@@ -148,7 +148,6 @@ struct LabelManagementView: View {
     @State private var tags: [String] = []
     @State private var preferences: LabelContract.Preferences?
     @State private var counts: [String: Int] = [:]
-    @State private var expanded: String?
     @State private var error: String?
     @State private var notice: String?
     @State private var busy = false
@@ -165,25 +164,46 @@ struct LabelManagementView: View {
     private var allUserCount: Int { names.filter { !MailStyle.systemTags.contains($0) }.count }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private func labelRow(_ name: String) -> some View {
-        Button {
-            guard preferences != nil else { return }
-            expanded = (expanded == name) ? nil : name
-        } label: {
-            HStack {
-                TagBadge(name: name, override: colors[name])
-                Spacer()
-                if preferences?.hidden.contains(name) == true {
-                    Image(systemName: "eye.slash").foregroundStyle(Color.nmMuted)
-                        .accessibilityLabel("Hidden")
-                }
-                if let count = counts[name] {
-                    Text("\(count)").font(.system(size: 13).monospacedDigit()).foregroundStyle(Color.nmMuted)
-                }
-            }
-            .contentShape(Rectangle())
+    @ViewBuilder private func labelRow(_ name: String) -> some View {
+        if preferences != nil {
+            NavigationLink {
+                LabelInlineEditor(
+                    server: server, name: name,
+                    color: preferences?.colors[name],
+                    hidden: preferences?.hidden.contains(name) == true,
+                    otherLabels: names.filter { $0 != name && !MailStyle.systemTags.contains($0) },
+                    onSave: { color, hidden in await saveAppearance(name, color: color, hidden: hidden) },
+                    onRenamed: {
+                        notice = "Label renamed."
+                        await load()
+                        await onChange()
+                    },
+                    onSessionExpired: onSessionExpired
+                )
+            } label: { labelRowContent(name) }
+            .listRowInsets(Self.denseInsets)
+        } else {
+            labelRowContent(name).listRowInsets(Self.denseInsets)
         }
-        .buttonStyle(.plain)
+    }
+
+    /// No extra vertical padding: the 44pt row content sets the height.
+    private static let denseInsets = EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
+
+    private func labelRowContent(_ name: String) -> some View {
+        HStack {
+            TagBadge(name: name, override: colors[name])
+            Spacer()
+            if preferences?.hidden.contains(name) == true {
+                Image(systemName: "eye.slash").foregroundStyle(Color.nmMuted)
+                    .accessibilityLabel("Hidden")
+            }
+            if let count = counts[name] {
+                Text("\(count)").font(.system(size: 13).monospacedDigit()).foregroundStyle(Color.nmMuted)
+            }
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     var body: some View {
@@ -197,21 +217,6 @@ struct LabelManagementView: View {
             Section {
                 ForEach(userNames, id: \.self) { name in
                     labelRow(name)
-                    if expanded == name {
-                        LabelInlineEditor(
-                            server: server, name: name,
-                            color: preferences?.colors[name],
-                            hidden: preferences?.hidden.contains(name) == true,
-                            onSave: { color, hidden in await saveAppearance(name, color: color, hidden: hidden) },
-                            onRenamed: {
-                                expanded = nil
-                                notice = "Label renamed."
-                                await load()
-                                await onChange()
-                            },
-                            onSessionExpired: onSessionExpired
-                        )
-                    }
                 }
             } header: {
                 SectionHeader("Labels \u{00B7} \(allUserCount)")
@@ -224,7 +229,9 @@ struct LabelManagementView: View {
                             Spacer()
                             Image(systemName: "lock.fill").font(.caption).foregroundStyle(Color.nmFaint)
                         }
+                        .frame(minHeight: 44)
                         .opacity(0.5)
+                        .listRowInsets(Self.denseInsets)
                     }
                 } header: {
                     SectionHeader("System")
@@ -239,7 +246,7 @@ struct LabelManagementView: View {
         }
         .nmScreenBackground()
         .listSectionSpacing(.compact)
-        .environment(\.defaultMinListRowHeight, 36)
+        .environment(\.defaultMinListRowHeight, 44)
         .navigationTitle("Labels")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search labels")
         .disabled(busy)
@@ -356,15 +363,19 @@ struct LabelManagementView: View {
     }
 }
 
+/// Pushed "Edit label" screen: live preview chip, colour swatches, hex field, visibility and a
+/// Manage section for rename and merge.
 private struct LabelInlineEditor: View {
     let server: MailServer
     let name: String
     let color: String?
     let hidden: Bool
+    let otherLabels: [String]
     let onSave: (String?, Bool) async -> Bool
     let onRenamed: () async -> Void
     let onSessionExpired: (MailError) -> Void
 
+    @Environment(\.dismiss) private var dismiss
     @State private var hex = ""
     @State private var isHidden = false
     @State private var saving = false
@@ -376,70 +387,116 @@ private struct LabelInlineEditor: View {
     private var chosen: String? { LabelHex.normalize(hex) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Name").font(.footnote).foregroundStyle(Color.nmMuted)
-                Text(name).font(.system(size: 14, design: .monospaced))
-            }
-            HStack(spacing: 8) {
-                ForEach(Self.palette, id: \.self) { swatch in
-                    Button { hex = swatch } label: {
-                        Circle()
-                            .fill(LabelHex.color(swatch) ?? Color.nmMuted)
-                            .frame(width: 24, height: 24)
-                            .overlay(Circle().stroke(Color.nmText, lineWidth: chosen == swatch ? 2.5 : 0).padding(-3))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Colour \(swatch)")
+        Form {
+            Section {
+                HStack {
+                    Spacer()
+                    TagBadge(name: name, override: chosen)
+                        .scaleEffect(1.3)
+                        .frame(minHeight: 44)
+                    Spacer()
                 }
+                .listRowBackground(Color.nmPanel)
+                .accessibilityLabel("Preview of \(name)")
+            } header: { SectionHeader("Preview") }
+            Section {
+                HStack {
+                    Text("Name").foregroundStyle(Color.nmMuted)
+                    Spacer()
+                    Text(name).foregroundStyle(Color.nmText)
+                }
+                .frame(minHeight: 44)
+                .listRowBackground(Color.nmPanel)
             }
-            .padding(.vertical, 3)
-            HStack {
-                TextField("#rrggbb (blank for automatic)", text: $hex)
+            Section {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], spacing: 8) {
+                    ForEach(Self.palette, id: \.self) { swatch in
+                        Button { hex = swatch } label: {
+                            Circle()
+                                .fill(LabelHex.color(swatch) ?? Color.nmMuted)
+                                .frame(width: 36, height: 36)
+                                .overlay {
+                                    if chosen == swatch {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                                    }
+                                }
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Colour \(swatch)")
+                        .accessibilityAddTraits(chosen == swatch ? .isSelected : [])
+                    }
+                }
+                .listRowBackground(Color.nmPanel)
+                TextField("#rrggbb", text: $hex)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .font(.system(size: 14, design: .monospaced))
-                    .nmField()
-                if !hex.isEmpty {
-                    Button { hex = "" } label: { Text("Auto").nmSecondaryButton() }.buttonStyle(.borderless)
-                }
-            }
-            Toggle("Hide from lists", isOn: $isHidden)
-            HStack(spacing: 10) {
-                Button("Save") {
+                    .font(.system(size: 15))
+                    .nmListField()
+                Button("Pick automatically") { hex = "" }
+                    .foregroundStyle(Color.accentColor)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .disabled(hex.isEmpty)
+                    .listRowBackground(Color.nmPanel)
+                Toggle("Hide from lists", isOn: $isHidden)
+                    .frame(minHeight: 44)
+                    .listRowBackground(Color.nmPanel)
+            } header: { SectionHeader("Colour") }
+            Section {
+                Button {
                     Task {
                         saving = true
                         _ = await onSave(chosen, isHidden)
                         saving = false
                     }
+                } label: {
+                    Text("Save").frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(NMPillButtonStyle(prominent: true))
                 .disabled(saving || (!hex.isEmpty && chosen == nil))
-                NavigationLink("Rename\u{2026}") { renameView }
-                    .buttonStyle(.bordered)
-                NavigationLink("Merge into\u{2026}") { renameView }
-                    .buttonStyle(.bordered)
+                .listRowBackground(Color.clear)
             }
-            .font(.system(size: 14))
+            Section {
+                NavigationLink {
+                    renameView(.rename)
+                } label: { manageRow("pencil", "Rename\u{2026}", "Change the label on every message") }
+                NavigationLink {
+                    renameView(.merge)
+                } label: { manageRow("arrow.triangle.merge", "Merge into\u{2026}", "Fold this label into another one") }
+            } header: { SectionHeader("Manage") }
         }
-        .padding(.vertical, 6)
+        .nmScreenBackground()
+        .navigationTitle("Edit label")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             hex = color ?? ""
             isHidden = hidden
         }
     }
 
-    private var renameView: some View {
+    private func manageRow(_ icon: String, _ title: String, _ detail: String) -> some View {
+        SettingsRow(systemImage: icon, title: title, detail: detail)
+            .listRowBackground(Color.nmPanel)
+    }
+
+    private func renameView(_ mode: RenameLabelView.Mode) -> some View {
         RenameLabelView(
-            server: server, source: name, onDone: onRenamed,
+            server: server, source: name, mode: mode, otherLabels: otherLabels,
+            onDone: { await onRenamed(); dismiss() },
             onSessionExpired: onSessionExpired
         )
     }
 }
 
 private struct RenameLabelView: View {
+    enum Mode { case rename, merge }
+
     let server: MailServer
     let source: String
+    var mode: Mode = .rename
+    var otherLabels: [String] = []
     let onDone: () async -> Void
     let onSessionExpired: (MailError) -> Void
 
@@ -448,7 +505,7 @@ private struct RenameLabelView: View {
     @State private var preview: LabelContract.RenamePreview?
     @State private var previewed: String?
     @State private var mergeConsent = false
-    @State private var confirmed = false
+    @State private var showConfirm = false
     @State private var colorChoice = "source"
     @State private var error: String?
     @State private var status: String?
@@ -457,7 +514,7 @@ private struct RenameLabelView: View {
     private var trimmed: String { destination.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var canApply: Bool {
-        guard let preview, previewed == trimmed, confirmed else { return false }
+        guard let preview, previewed == trimmed else { return false }
         return !preview.needsMerge || mergeConsent
     }
 
@@ -465,14 +522,44 @@ private struct RenameLabelView: View {
         Form {
             if let error { Text(error).foregroundStyle(.red) }
             if let status { Text(status).foregroundStyle(.secondary) }
-            Section("New name for \"\(source)\"") {
-                TextField("New label name", text: $destination)
+            Section {
+                TextField(mode == .merge ? "Existing label to merge into" : "New label name", text: $destination)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .nmListField()
-                Button { Task { await runPreview() } } label: { Text("Preview").nmSecondaryButton() }
+                if mode == .merge {
+                    ForEach(LabelCatalog.filter(otherLabels, query: trimmed).prefix(6), id: \.self) { label in
+                        Button { destination = label } label: {
+                            TagBadge(name: label, override: nil).frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.nmPanel)
+                    }
+                }
+                HStack(spacing: 10) {
+                    TagBadge(name: source, override: nil)
+                    Image(systemName: "arrow.right").foregroundStyle(Color.nmMuted)
+                    TagBadge(name: trimmed.isEmpty ? "\u{2026}" : trimmed, override: nil)
+                    Spacer()
+                }
+                .frame(minHeight: 44)
+                .listRowBackground(Color.nmPanel)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(source) becomes \(trimmed.isEmpty ? "unset" : trimmed)")
+                Label(
+                    mode == .merge
+                        ? "Merging changes the tag on every message in every account"
+                        : "Renaming changes the tag on every message in every account",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.system(size: 13))
+                .foregroundStyle(Color.nmWarn)
+                .listRowBackground(Color.nmPanel)
+                Button { Task { await runPreview() } } label: { Text("Review").nmSecondaryButton() }
                     .buttonStyle(.borderless)
                     .disabled(trimmed.isEmpty || trimmed == source || busy)
+            } header: {
+                SectionHeader(mode == .merge ? "Merge \"\(source)\" into" : "New name for \"\(source)\"")
             }
             if let preview, previewed == trimmed {
                 Section("Preview") {
@@ -491,13 +578,28 @@ private struct RenameLabelView: View {
                     if preview.needsMerge {
                         Toggle("Merge into the existing label \"\(trimmed)\"", isOn: $mergeConsent)
                     }
-                    Toggle("Rename \"\(source)\" in the whole mail database", isOn: $confirmed)
-                    Button("Rename", role: .destructive) { Task { await apply(preview) } }
+                    Button(mode == .merge ? "Merge" : "Rename", role: .destructive) { showConfirm = true }
+                        .frame(minHeight: 44)
                         .disabled(!canApply || busy)
                 }
             }
         }
-        .navigationTitle("Rename label")
+        .bottomConfirmSheet(
+            isPresented: $showConfirm,
+            title: mode == .merge ? "Merge \"\(source)\"?" : "Rename \"\(source)\"?",
+            message: "This changes the tag on every message in every account.",
+            primaryTitle: mode == .merge ? "Merge into \"\(trimmed)\"" : "Rename to \"\(trimmed)\"",
+            destructive: true,
+            onConfirm: { if let preview { Task { await apply(preview) } } }
+        ) {
+            HStack(spacing: 10) {
+                TagBadge(name: source, override: nil)
+                Image(systemName: "arrow.right").foregroundStyle(Color.nmMuted)
+                TagBadge(name: trimmed, override: nil)
+            }
+        }
+        .nmScreenBackground()
+        .navigationTitle(mode == .merge ? "Merge label" : "Rename label")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(busy)
     }
@@ -511,7 +613,6 @@ private struct RenameLabelView: View {
         preview = nil
         previewed = nil
         mergeConsent = false
-        confirmed = false
         do {
             let (_, versionResponse) = try await server.request(["preferences"])
             guard let current = versionResponse.value(forHTTPHeaderField: "ETag") else {

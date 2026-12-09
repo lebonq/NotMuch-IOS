@@ -132,4 +132,37 @@ final class SettingsPreferencesTests: XCTestCase {
         let without = try object(SettingsBackup.document(serverPreferences: nil, local: [:], date: date))
         XCTAssertNil(without["server_preferences"])
     }
+
+    func testReaderAutosavePatch() {
+        let saved = ReaderPreferences()
+        XCTAssertTrue(ReaderAutosave.patch(saved: saved, current: saved).isEmpty)
+        var changed = saved
+        changed.foldQuotes = true
+        let patch = ReaderAutosave.patch(saved: saved, current: changed)
+        XCTAssertEqual(patch.foldQuotes, true)
+        XCTAssertNil(patch.markRead)
+        XCTAssertGreaterThan(ReaderAutosave.debounce, .milliseconds(0))
+    }
+
+    func testSmartFolderOperatorInsert() {
+        XCTAssertEqual(SmartFolderOperators.insert("from:", into: ""), "from:")
+        XCTAssertEqual(SmartFolderOperators.insert("tag:", into: "from:a"), "from:a tag:")
+        XCTAssertEqual(SmartFolderOperators.insert("is:unread", into: "tag:x "), "tag:x is:unread")
+        XCTAssertEqual(SmartFolderOperators.all, ["from:", "to:", "tag:", "date:", "is:unread"])
+    }
+
+    func testSmartFolderPreviewBodyAndSummary() throws {
+        let data = try SmartFolderPreview.countBody(query: "tag:a and \"b c\"")
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let queries = try XCTUnwrap(root["queries"] as? [[String: String]])
+        XCTAssertEqual(queries.first?["query"], "tag:a and \"b c\"")
+        XCTAssertEqual(SmartFolderPreview.summary(count: 1), "1 message matches")
+        XCTAssertEqual(SmartFolderPreview.summary(count: 12), "12 messages match")
+    }
+
+    func testNotificationSampleFollowsContentChoice() {
+        XCTAssertEqual(NotificationSample.lines(hideContent: false).title, "Studio North")
+        XCTAssertEqual(NotificationSample.lines(hideContent: false).body, "Project update")
+        XCTAssertEqual(NotificationSample.lines(hideContent: true).title, "New mail")
+    }
 }

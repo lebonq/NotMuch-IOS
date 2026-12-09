@@ -97,3 +97,28 @@ final class ReaderToolsTests: XCTestCase {
         XCTAssertEqual(options[1].url, "mailto:leave@example.test")
     }
 }
+
+final class RecipientSummaryTests: XCTestCase {
+    private let me: Set<String> = ["me@example.test"]
+
+    func testYouComesFirstThenNamesAndCount() {
+        XCTAssertEqual(
+            RecipientSummary.text(to: ["Camille <c@example.test>", "Me <ME@example.test>"], cc: ["Robin <r@example.test>"], me: me),
+            "to you, Camille +1")
+    }
+
+    func testNoIdentityMatchListsNames() {
+        XCTAssertEqual(RecipientSummary.text(to: ["Alex <a@example.test>"], cc: [], me: me), "to Alex")
+        XCTAssertEqual(
+            RecipientSummary.text(to: ["a@example.test", "b@example.test", "c@example.test"], cc: [], me: []),
+            "to a@example.test, b@example.test +1")
+    }
+
+    func testOnlyYou() {
+        XCTAssertEqual(RecipientSummary.text(to: ["me@example.test"], cc: [], me: me), "to you")
+    }
+
+    func testEmpty() {
+        XCTAssertEqual(RecipientSummary.text(to: [], cc: [], me: me), "")
+    }
+}

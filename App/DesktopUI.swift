@@ -20,18 +20,20 @@ extension Color {
     static let nmStatusBar = Color("NMStatusBar")
 }
 
+/// Small bold caps title above a group of rows; 14pt leading inset like the rows.
 struct SectionHeader: View {
     let title: String
     init(_ title: String) { self.title = title }
 
     var body: some View {
         Text(title.uppercased())
-            .font(.system(size: 11, weight: .semibold))
-            .tracking(0.6)
-            .foregroundStyle(Color.nmFaint)
+            .font(.system(size: 12, weight: .bold))
+            .tracking(0.5)
+            .foregroundStyle(Color.nmMuted)
             .padding(.top, 8)
             .padding(.bottom, 3)
-            .padding(.horizontal, 14)
+            .padding(.leading, 14)
+            .padding(.trailing, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -66,11 +68,7 @@ struct MailRow: View {
 
     var body: some View {
         let userLabels = TagChips.visible(labels, hidden: hiddenTags, viewing: viewingTag)
-        HStack(alignment: .top, spacing: 8) {
-            Circle()
-                .fill(unread ? Color.accentColor : Color.clear)
-                .frame(width: 8, height: 8)
-                .padding(.top, 5)
+        HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(sender)
@@ -78,8 +76,8 @@ struct MailRow: View {
                         .lineLimit(1)
                     Spacer()
                     Text(date)
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(unread ? Color.nmText : Color.nmMuted)
+                        .font(.system(size: 12, weight: unread ? .bold : .regular).monospacedDigit())
+                        .foregroundStyle(unread ? Color.accentColor : Color.nmMuted)
                 }
                 HStack {
                     Text(subject)
@@ -151,11 +149,14 @@ struct DecisionBanner: View {
             Spacer(minLength: 4)
             Button(action: onTap) {
                 Text("\(action) \u{203A}").font(.system(size: 13, weight: .semibold))
+                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
         .foregroundStyle(Color.nmWarn)
         .padding(.horizontal, 14)
-        .frame(height: 34)
+        .frame(minHeight: 44)
         .background(Color.nmWarnSoft)
     }
 }

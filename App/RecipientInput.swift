@@ -1,9 +1,17 @@
 import Foundation
 
 struct RecipientInput {
-    struct Match {
+    struct Match: Equatable {
+        enum Kind: Equatable { case contact, group, history }
+
         let name: String
         let address: String
+        var kind: Kind = .contact
+        /// Messages exchanged, for suggestions from mail history.
+        var count: Int?
+
+        /// Number of addresses a group suggestion adds.
+        var addressCount: Int { address.split(separator: ",").count }
 
         /// Full recipient text: `Name <address>`, or the bare address(es) for nameless contacts and groups.
         var recipient: String {
@@ -81,10 +89,58 @@ struct RecipientInput {
             guard let addresses = book.groups[name], !addresses.isEmpty else { continue }
             let joined = addresses.joined(separator: ", ")
             if seen.insert(joined.lowercased()).inserted {
-                result.append(Match(name: name, address: joined))
+                result.append(Match(name: name, address: joined, kind: .group))
             }
             if result.count == 8 { break }
         }
         return result
+    }
+
+    struct Section: Equatable {
+        let title: String
+        let matches: [Match]
+    }
+
+    /// Suggestions grouped like the desktop palette: Contacts, Groups, From your mail. At most `limit` rows.
+    /// Groups and mail history keep up to two rows each so a long contact list cannot hide them.
+    func sections(book: ContactBook?, history: [CorrespondentSuggestions.Correspondent], limit: Int = 6) -> [Section] {
+        guard !query.isEmpty else { return [] }
+        let found = book.map { matches($0) } ?? []
+        let groups = Array(found.filter { $0.kind == .group }.prefix(2))
+        var known = Set(found.flatMap { $0.address.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() } })
+        let mail = CorrespondentSuggestions.merge(book: nil, server: history, text: query).server
+            .filter { known.insert($0.address.lowercased()).inserted }
+            .prefix(2)
+            .map { Match(name: $0.title, address: $0.address, kind: .history, count: $0.count) }
+        let room = max(limit - groups.count - mail.count, 2)
+        let contacts = Array(found.filter { $0.kind == .contact }.prefix(room))
+        var sections: [Section] = []
+        if !contacts.isEmpty { sections.append(Section(title: "Contacts", matches: contacts)) }
+        if !groups.isEmpty { sections.append(Section(title: "Groups", matches: groups)) }
+        if !mail.isEmpty { sections.append(Section(title: "From your mail", matches: Array(mail))) }
+        return sections
+    }
+}
+
+/// Cc/Bcc collapsing: a collapsed section never drops its recipients, it only summarises them.
+enum CopyFields {
+    /// "Cc: Family · Bcc: —", or nil when both are empty. Names are shown instead of addresses where known.
+    static func summary(cc: String, bcc: String) -> String? {
+        let copies = QuoteFold.recipientTokens(cc)
+        let blind = QuoteFold.recipientTokens(bcc)
+        guard !copies.isEmpty || !blind.isEmpty else { return nil }
+        return "Cc: \(brief(copies)) \u{00B7} Bcc: \(brief(blind))"
+    }
+
+    private static func brief(_ tokens: [String]) -> String {
+        guard let first = tokens.first else { return "\u{2014}" }
+        return tokens.count == 1 ? shortName(first) : "\(shortName(first)) +\(tokens.count - 1)"
+    }
+
+    /// `Name <a@x>` becomes `Name`; a bare address is kept.
+    static func shortName(_ token: String) -> String {
+        guard let open = token.lastIndex(of: "<"), token.hasSuffix(">") else { return token }
+        let name = token[..<open].trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"")))
+        return name.isEmpty ? String(token[token.index(after: open)..<token.index(before: token.endIndex)]) : name
     }
 }

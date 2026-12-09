@@ -227,6 +227,28 @@ extension MailServer {
 
 // MARK: Move flow
 
+/// A folder label split into an account caption and folder name ("Personal/Projects" becomes
+/// account "Personal", name "Projects"). Labels without a separator have no account.
+struct FolderLabel: Equatable {
+    let account: String?
+    let name: String
+
+    init(_ label: String) {
+        let parts = label.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        if parts.count == 2 {
+            account = parts[0]
+            name = parts[1]
+        } else {
+            account = nil
+            name = label
+        }
+    }
+
+    /// "Personal / Projects", for confirmations.
+    var display: String { account.map { "\($0) / \(name)" } ?? name }
+}
+
 /// Moves physical copies of one message. Copies start unchecked; any change to the
 /// copies or destination discards the preview, and only a reviewed preview can be applied.
 struct MoveMailView: View {
@@ -274,16 +296,24 @@ struct MoveMailView: View {
                 }
                 if outcome == nil, receipt == nil {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Preview") { Task { await makePreview() } }
+                        Button("Review") { Task { await makePreview() } }
                             .disabled(busy || checked.isEmpty || destination == nil)
                     }
                 }
             }
-            .alert("Move \(checked.count) \(checked.count == 1 ? "copy" : "copies")?", isPresented: $confirm) {
-                Button("Move") { Task { await apply() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(confirmationText)
+            .bottomConfirmSheet(
+                isPresented: $confirm,
+                title: "Move \(checked.count) \(checked.count == 1 ? "copy" : "copies")?",
+                primaryTitle: "Move \(checked.count) \(checked.count == 1 ? "copy" : "copies")",
+                onConfirm: { Task { await apply() } }
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(copies.filter { checked.contains($0.id) }) { copy in
+                        Text("\(FolderLabel(copy.label).display) \u{2192} \(FolderLabel(destination?.label ?? "?").display)")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color.nmText)
+                    }
+                }
             }
             .disabled(busy)
             .overlay { if busy { ProgressView() } }
@@ -297,18 +327,23 @@ struct MoveMailView: View {
             Text(subject.isEmpty ? "(No subject)" : subject).font(.system(size: 15, weight: .semibold))
                 .listRowBackground(Color.nmPanel)
             ForEach(copies) { copy in
-                Toggle(isOn: Binding(
-                    get: { checked.contains(copy.id) },
-                    set: { on in
-                        if on { checked.insert(copy.id) } else { checked.remove(copy.id) }
-                        preview = nil
+                let isChecked = checked.contains(copy.id)
+                Button {
+                    if isChecked { checked.remove(copy.id) } else { checked.insert(copy.id) }
+                    preview = nil
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 22))
+                            .foregroundStyle(isChecked ? Color.accentColor : Color.nmFaint)
+                        folderText(copy.label, detail: copy.size.formatted(.byteCount(style: .file)))
+                        Spacer(minLength: 0)
                     }
-                )) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(copy.label).font(.system(size: 13).monospaced())
-                        Text(copy.size.formatted(.byteCount(style: .file))).font(.system(size: 12)).foregroundStyle(Color.nmSecondary)
-                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isChecked ? .isSelected : [])
                 .listRowBackground(Color.nmPanel)
             }
         } header: {
@@ -327,12 +362,17 @@ struct MoveMailView: View {
                     destination = folder
                     preview = nil
                 } label: {
-                    HStack {
-                        Text(folder.label).font(.system(size: 13).monospaced()).foregroundStyle(.primary)
+                    HStack(spacing: 12) {
+                        folderText(folder.label, detail: nil)
                         Spacer()
-                        if destination == folder { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        if destination == folder {
+                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                        }
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityAddTraits(destination == folder ? .isSelected : [])
                 .listRowBackground(Color.nmPanel)
             }
@@ -346,8 +386,22 @@ struct MoveMailView: View {
                     confirm = true
                 }
                 .disabled(preview.irreversible || expired)
-                if expired { Text("This preview expired. Preview again.").foregroundStyle(.secondary) }
+                if expired { Text("This review expired. Review again.").foregroundStyle(.secondary) }
                 if preview.irreversible { Text("The server marked this move irreversible; it is not offered here.").foregroundStyle(.red) }
+            }
+        }
+    }
+
+    /// 12pt account caption above a 16pt folder name; `detail` (a size) follows when given.
+    private func folderText(_ label: String, detail: String?) -> some View {
+        let parts = FolderLabel(label)
+        return VStack(alignment: .leading, spacing: 1) {
+            if let account = parts.account {
+                Text(account).font(.system(size: 12)).foregroundStyle(Color.nmMuted)
+            }
+            Text(parts.name).font(.system(size: 16)).foregroundStyle(Color.nmText)
+            if let detail {
+                Text(detail).font(.system(size: 12)).foregroundStyle(Color.nmSecondary)
             }
         }
     }
@@ -456,11 +510,11 @@ struct FileOperationReviewView: View {
         List {
             if let error { Text(error).foregroundStyle(.red) }
             if receipts.isEmpty {
-                Text("No moves to review.")
-                    .font(.system(size: 13)).foregroundStyle(Color.nmSecondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 16)
-                    .listRowBackground(Color.clear)
+                NMStateCard(
+                    systemImage: "checkmark.circle", title: "No moves to review",
+                    message: "Moves sent from this device appear here until you mark them reviewed.", actions: []
+                )
+                .listRowBackground(Color.clear)
             }
             ForEach(receipts) { receipt in
                 Section("To \(receipt.destinationLabel)") {

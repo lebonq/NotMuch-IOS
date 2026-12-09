@@ -44,6 +44,8 @@ struct ConversationReader: View {
     @State private var downloadingSource = false
     @State private var preferTextOverride: Bool?
     @State private var labelling = false
+    /// Lowercase addresses of the account identities, so recipients read "you".
+    @State private var myAddresses: Set<String> = []
     @StateObject private var find = ReaderFind()
     @State private var finding = false
     @State private var unreadOnly = false
@@ -55,7 +57,7 @@ struct ConversationReader: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Text(subject)
-                        .font(.system(size: 19, weight: .bold))
+                        .font(.system(size: 24, weight: .bold))
                         .foregroundStyle(Color.nmText)
                         .accessibilityAddTraits(.isHeader)
                         .padding(.top, 8)
@@ -92,7 +94,7 @@ struct ConversationReader: View {
                                     server: server, message: message, tagColors: tagColors,
                                     expanded: message.id == selected.id, onSessionExpired: onSessionExpired,
                                     offline: conversationIsOffline, preferText: preferText,
-                                    preferences: preferences,
+                                    preferences: preferences, myAddresses: myAddresses,
                                     find: find, findActive: finding && message.id == targetMessage?.id,
                                     onAutomaticRead: canChange ? { await markOpenedRead(message.id) } : nil
                                 )
@@ -104,7 +106,7 @@ struct ConversationReader: View {
                     }
                 }
                 .frame(maxWidth: 720, alignment: .leading)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity)
             }
             .onChange(of: conversation != nil) { _, loaded in
@@ -139,6 +141,7 @@ struct ConversationReader: View {
                     hasUnsubscribe: target.details.hasUnsubscribe == true, onSessionExpired: onSessionExpired,
                     summary: target.summary, details: target.details, onOpenMessage: onOpenMessage
                 )
+                .nmSheetChrome()
             }
         }
         .sheet(isPresented: $moving) {
@@ -147,6 +150,7 @@ struct ConversationReader: View {
                     server: server, messageID: target.id, subject: target.summary.subject,
                     onSessionExpired: onSessionExpired, onFinished: { Task { await load() } }
                 )
+                .nmSheetChrome()
             }
         }
         .sheet(isPresented: $labelling) {
@@ -162,11 +166,13 @@ struct ConversationReader: View {
                     }
                 )
                 .presentationDetents([.medium, .large])
+                .nmSheetChrome()
                 .task { await loadMailboxLabels() }
             }
         }
         .sheet(item: $sourcePreview) { file in
             AttachmentPreview(file: file)
+                .nmSheetChrome()
         }
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
@@ -197,6 +203,7 @@ struct ConversationReader: View {
         .refreshable { await load() }
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .task { await loadIdentities() }
     }
 
     private var conversation: MailConversation? { loadedConversation.map { journal.overlay($0) } }
@@ -246,7 +253,7 @@ struct ConversationReader: View {
         let count = conversation.messages.count
         var meta = "\(count) \(count == 1 ? "message" : "messages")"
         if attachments > 0 { meta += " · \(attachments) \(attachments == 1 ? "attachment" : "attachments")" }
-        return VStack(alignment: .leading, spacing: 4) {
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             if !labels.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
@@ -255,8 +262,11 @@ struct ConversationReader: View {
                         }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            Text(meta).font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+            Text(meta).font(.system(size: 13)).foregroundStyle(Color.nmMuted).lineLimit(1)
+                .fixedSize()
+            if labels.isEmpty { Spacer(minLength: 0) }
         }
         .padding(.top, 4)
     }
@@ -403,6 +413,13 @@ struct ConversationReader: View {
 
     /// Loads every mailbox label for the label sheet. Offline or on error the sheet keeps the
     /// labels it already knows (coloured ones and those on the conversation).
+    /// Account addresses, so the recipient line can say "you"; failures just leave names as is.
+    @MainActor private func loadIdentities() async {
+        guard !conversationIsOffline, cached == nil,
+              let accounts: [ManagedAccount] = try? await server.get(["accounts"]) else { return }
+        myAddresses = Set(accounts.compactMap { $0.email?.lowercased() }.filter { !$0.isEmpty })
+    }
+
     @MainActor private func loadMailboxLabels() async {
         do {
             let tags: [String] = try await server.get(["tags"])
@@ -496,6 +513,7 @@ private struct ReaderCard: View {
     let onSessionExpired: (MailError) -> Void
     let offline: Bool
     let preferences: ReaderPreferences
+    let myAddresses: Set<String>
     let preferText: Bool
     @ObservedObject var find: ReaderFind
     let findActive: Bool
@@ -516,7 +534,7 @@ private struct ReaderCard: View {
     init(
         server: MailServer, message: OpenedMail, tagColors: [String: String],
         expanded: Bool, onSessionExpired: @escaping (MailError) -> Void,
-        offline: Bool, preferText: Bool, preferences: ReaderPreferences,
+        offline: Bool, preferText: Bool, preferences: ReaderPreferences, myAddresses: Set<String>,
         find: ReaderFind, findActive: Bool,
         onAutomaticRead: (() async -> Void)?
     ) {
@@ -527,6 +545,7 @@ private struct ReaderCard: View {
         self.offline = offline
         self.preferText = preferText
         self.preferences = preferences
+        self.myAddresses = myAddresses
         self.onAutomaticRead = onAutomaticRead
         _showFullBody = State(initialValue: !preferences.foldQuotes)
         self.message = message
@@ -542,7 +561,7 @@ private struct ReaderCard: View {
             if expanded { expandedContent }
         }
         .padding(.vertical, expanded ? 12 : 0)
-        .frame(minHeight: expanded ? nil : 36)
+        .frame(minHeight: expanded ? nil : 57)
         .task(id: expanded) {
             guard expanded, let onAutomaticRead,
                   ReaderPreferences.automaticReadPolicies.contains(preferences.markRead), !automaticReadAttempted,
@@ -556,6 +575,7 @@ private struct ReaderCard: View {
         }
         .sheet(item: $preview) { file in
             AttachmentPreview(file: file)
+                .nmSheetChrome()
         }
         .onChange(of: find.query) { _, _ in reportTextFind() }
         .onChange(of: find.current) { _, _ in reportTextFind() }
@@ -569,33 +589,27 @@ private struct ReaderCard: View {
 
     @ViewBuilder private var header: some View {
         if expanded {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(sender).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.nmText).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(MailStyle.listDate(message.summary.date))
+                    .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(sender).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.nmText).lineLimit(1)
-                    if preferences.senderAddress, !message.summary.sender.isEmpty, message.summary.sender != sender {
-                        Text(message.summary.sender)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(Color.nmMuted).lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 4)
                     Text(MailStyle.listDate(message.summary.date))
                         .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
                 }
-                if message.summary.date != nil {
-                    Text(MailStyle.longDate(message.summary.date))
-                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
-                }
-            }
-            .contentShape(Rectangle())
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(sender).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.nmText).lineLimit(1)
                 Text(message.foldedBody.replacingOccurrences(of: "\n", with: " "))
                     .font(.system(size: 14)).foregroundStyle(Color.nmMuted).lineLimit(1)
-                Spacer(minLength: 4)
-                Text(MailStyle.listDate(message.summary.date))
-                    .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
             }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 57, alignment: .leading)
             .contentShape(Rectangle())
         }
     }
@@ -638,7 +652,7 @@ private struct ReaderCard: View {
                         .foregroundStyle(Color.nmFaint)
                 }
                 .padding(.horizontal, 12)
-                .frame(minHeight: 40)
+                .frame(minHeight: 52)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.nmRaised))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
                 .contentShape(Rectangle())
@@ -656,24 +670,29 @@ private struct ReaderCard: View {
     private func attachmentRow(_ attachment: MailAttachment) -> some View {
         let saved = savedAttachments.contains(attachment.index)
         let available = saved || !offline
+        let name = attachment.name.isEmpty ? "Attachment" : attachment.name
         return Button {
             Task { await download(attachment) }
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: available ? "doc" : "wifi.slash")
+            HStack(spacing: 12) {
+                Image(systemName: available ? AttachmentIcon.symbol(for: name) : "wifi.slash")
+                    .font(.system(size: 20))
                     .foregroundStyle(available ? Color.accentColor : Color.nmFaint)
-                Text(attachment.name.isEmpty ? "Attachment" : attachment.name)
-                    .font(.subheadline)
+                    .frame(width: 28)
+                Text(name)
+                    .font(.system(size: 15))
                     .foregroundStyle(available ? Color.nmText : Color.nmMuted)
                     .lineLimit(1)
-                Spacer()
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
                 Text(attachmentNote(attachment, saved: saved))
-                    .font(.caption)
+                    .font(.system(size: 13))
                     .foregroundStyle(Color.nmMuted)
                     .lineLimit(1)
+                    .frame(minWidth: 64, alignment: .trailing)
             }
             .padding(.horizontal, 12)
-            .frame(minHeight: 40)
+            .frame(minHeight: 52)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.nmRaised))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.nmLine, lineWidth: 1))
             .contentShape(Rectangle())
@@ -772,34 +791,75 @@ private struct ReaderCard: View {
         return summary.sender.isEmpty ? "Unknown sender" : summary.sender
     }
 
-    /// One tap shows every address in full; another tap folds them back to a single line of names.
+    /// One tap opens the From / To / Cc / Date card; another folds it back to one line.
     @ViewBuilder private var recipients: some View {
         let to = message.details.to, cc = message.details.cc
-        if !to.isEmpty || !cc.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
             Button {
                 recipientsExpanded.toggle()
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if recipientsExpanded {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if !to.isEmpty { Text("To: \(to.joined(separator: ", "))") }
-                            if !cc.isEmpty { Text("Cc: \(cc.joined(separator: ", "))") }
-                        }
+                    Text(summaryLine(to: to, cc: cc))
+                        .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        Text(MailStyle.recipientSummary(to: to, cc: cc))
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
                     Image(systemName: recipientsExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.nmFaint)
                 }
-                .font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+                .font(.system(size: 14)).foregroundStyle(Color.nmMuted)
+                .frame(minHeight: 32)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(recipientsExpanded ? "Hide recipients" : "Show all recipients")
+            if recipientsExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    detailRow("From", [message.summary.sender.isEmpty ? sender : fromLine])
+                    if !to.isEmpty { detailRow("To", to) }
+                    if !cc.isEmpty { detailRow("Cc", cc) }
+                    if message.summary.date != nil { detailRow("Date", [MailStyle.longDate(message.summary.date)]) }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.nmRaised))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.nmLine, lineWidth: 1))
+            }
+        }
+    }
+
+    private var fromLine: String {
+        let s = message.summary
+        return s.senderName.isEmpty || s.senderName == s.sender ? s.sender : "\(s.senderName) <\(s.sender)>"
+    }
+
+    private func summaryLine(to: [String], cc: [String]) -> String {
+        let line = RecipientSummary.text(to: to, cc: cc, me: myAddresses)
+        return line.isEmpty ? "to undisclosed recipients" : line
+    }
+
+    private func detailRow(_ label: String, _ values: [String]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label).font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+                .frame(width: 40, alignment: .leading)
+            Text(values.joined(separator: ", ")).font(.system(size: 14)).foregroundStyle(Color.nmText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// SF Symbol for an attachment by file extension.
+enum AttachmentIcon {
+    static func symbol(for name: String) -> String {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "pdf": return "doc.richtext"
+        case "png", "jpg", "jpeg", "gif", "heic", "webp": return "photo"
+        case "zip", "gz", "tar", "7z": return "doc.zipper"
+        case "xls", "xlsx", "csv", "numbers": return "tablecells"
+        case "txt", "md", "rtf": return "doc.plaintext"
+        case "mp3", "m4a", "wav": return "waveform"
+        case "mov", "mp4": return "film"
+        default: return "doc"
         }
     }
 }

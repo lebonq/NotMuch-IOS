@@ -13,7 +13,15 @@ struct MailboxView: View {
     @ObservedObject private var notificationRouter = NotificationRouter.shared
     @State private var scope = SearchScope()
     /// The query being edited; it shows the active query, as the PWA search box does.
-    @State private var searchText = "tag:inbox"
+    @State private var searchText = ""
+    /// Quick scope under the search field. `scope.query` is the refined query while one is on;
+    /// `chipBase` remembers the query it refines.
+    @State private var chip = ScopeChip.all
+    @State private var chipBase: String?
+    @State private var chipCounts: [ScopeChip: Int] = [:]
+    /// The account and query `chipCounts` answers, so totals of another query never show.
+    @State private var chipCountsFor = ""
+    @State private var drawerCounts: [String: Int] = [:]
     @State private var capabilities: MailCapabilities?
     @State private var accounts: [AccountSummary] = []
     @State private var mailboxes: [Mailbox] = []
@@ -48,6 +56,7 @@ struct MailboxView: View {
     @State private var mutating = false
     @State private var mutationError: String?
     @State private var undoToken: String?
+    @State private var undoText = MutationToast.fallback
     @State private var labels: [String]?
     /// Every label the server listed, saved with the catalog so lists work offline.
     @State private var knownLabels: [String] = []
@@ -95,12 +104,13 @@ struct MailboxView: View {
         return nil
     }
 
+    @AppStorage(AccentChoice.storageKey) private var accentStored = AccentChoice.default.rawValue
+
     private var durable: Bool { capabilities?.features.contains("durable_operations") == true }
 
     var body: some View {
         TabView(selection: $tab) {
             NavigationStack { mailTab }
-                .overlay { drawerOverlay }
                 .overlay(alignment: .leading) { edgeStrip }
                 .tabItem { Label("Mail", systemImage: "envelope") }
                 .tag(MailTab.mail)
@@ -120,11 +130,17 @@ struct MailboxView: View {
             .tabItem { Label("Settings", systemImage: "gearshape") }
             .tag(MailTab.settings)
         }
+        .tint(AccentChoice(stored: accentStored).color)
+        .overlay { drawerOverlay }
+        .onChange(of: showDrawer) { _, open in
+            if open { Task { await loadDrawerCounts() } }
+        }
         .onChange(of: searchRouter.pending) { _, query in
             if query != nil { tab = .search }
         }
         .sheet(item: $composer) { target in
             ComposeView(server: server, target: target, accounts: accounts, onSessionExpired: onSessionExpired)
+                .nmSheetChrome()
         }
         .confirmationDialog(
             Self.disconnectQuestion(journal.entries.count), isPresented: $confirmDisconnect, titleVisibility: .visible
@@ -141,6 +157,7 @@ struct MailboxView: View {
                 onSessionExpired: onSessionExpired,
                 onFinished: { Task { await load(reset: true, preservePages: true) } }
             )
+            .nmSheetChrome()
         }
         .task {
             journal.bind(origin: server.origin)
@@ -151,6 +168,9 @@ struct MailboxView: View {
                 onSessionExpired: onSessionExpired
             )
             OfflineSync.shared.start()
+        }
+        .task(id: ChipCountsKey(base: baseQuery, account: scope.account, revision: revision, offline: offline)) {
+            await loadChipCounts()
         }
         .task(id: scope) {
             rows = []
@@ -204,11 +224,12 @@ struct MailboxView: View {
     }
 
     private var subtitle: String {
-        let place = scope.account ?? "All accounts"
-        let count = rows.count
-        let unread = shownRows.filter { $0.unread }.count
-        let noun = scope.threaded ? (count == 1 ? "conversation" : "conversations") : (count == 1 ? "message" : "messages")
-        return "\(place) \u{25BE} \u{00B7} \(count) \(noun) \u{00B7} \(unread) unread"
+        // Totals come from the same metadata request as the scope chips; only trust them for this query.
+        let known = chipCountsFor == chipScopeKey
+        return MailboxSubtitle.text(
+            place: scope.account ?? "All accounts",
+            total: known ? chipCounts[.all] : nil, unread: known ? chipCounts[.unread] : nil,
+            offline: offline, saved: rows.count)
     }
 
     private var syncState: (text: String, ok: Bool) {
@@ -243,13 +264,13 @@ struct MailboxView: View {
 
     private var drawerOverlay: some View {
         ZStack(alignment: .leading) {
-            Color.black.opacity(showDrawer ? 0.4 : 0)
+            Color.black.opacity(showDrawer ? 0.45 : 0)
                 .ignoresSafeArea()
                 .allowsHitTesting(showDrawer)
                 .onTapGesture { showDrawer = false }
             MailDrawer(
                 accounts: accounts, mailboxes: mailboxes, folders: folders,
-                selectedAccount: scope.account, currentQuery: scope.query, tagColors: tagColors,
+                selectedAccount: scope.account, currentQuery: baseQuery, counts: drawerCounts, tagColors: tagColors,
                 canCompose: canCompose, reviewCount: uncertainCount, syncText: syncFooter.text, syncFailed: syncFooter.failed,
                 onSync: { showSync = true },
                 onSelectAccount: { scope.account = $0 },
@@ -260,7 +281,8 @@ struct MailboxView: View {
             )
             .frame(width: drawerWidth)
             .frame(maxHeight: .infinity)
-            .background(Color.nmBackground)
+            .background(Color.nmBackground, ignoresSafeAreaEdges: .all)
+            .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 20, topTrailingRadius: 20))
             .shadow(color: .black.opacity(0.25), radius: 8)
             .offset(x: showDrawer ? 0 : -(drawerWidth + 20))
             .allowsHitTesting(showDrawer)
@@ -302,16 +324,61 @@ struct MailboxView: View {
     }
 
     private var composeButton: some View {
-        GlassActionButton(title: "Compose", systemImage: "square.and.pencil") {
+        GlassActionButton(title: "Compose", systemImage: "square.and.pencil", size: 56) {
             composer = ComposeTarget(mode: "new", account: scope.account)
         }
-        .padding(.trailing, 20)
-        .padding(.bottom, 72)
+    }
+
+    private static let fabSize: CGFloat = 56
+    private static let floatingGap: CGFloat = 12
+
+    /// Distance from the screen's right edge to the compose button's right edge: the iOS 26 floating
+    /// tab bar is a centred capsule (about 91pt per tab), so the button lines up with its right end;
+    /// earlier systems have a full-width bar and a 16pt margin.
+    private func fabTrailingInset(width: CGFloat) -> CGFloat {
+        if #available(iOS 26, *) { return max(16, (width - 91 * 3) / 2) }
+        return 16
+    }
+
+    /// Compose button and result toast floating above the tab bar (the overlay already ends at the
+    /// bar's top edge), 12pt clear of it. The toast stops short of the button.
+    private var floatingLayer: some View {
+        GeometryReader { geo in
+            let showFAB = canCompose && !selecting
+            let inset = fabTrailingInset(width: geo.size.width)
+            ZStack(alignment: .bottomTrailing) {
+                if showFAB {
+                    composeButton.padding(.trailing, inset)
+                }
+                if let toast = activeToast {
+                    NMToast(message: toast.text, isError: toast.isError) { toast.action() }
+                        .padding(.leading, 16)
+                        .padding(.trailing, showFAB ? inset + Self.fabSize + Self.floatingGap : 16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, showFAB ? (Self.fabSize - 48) / 2 : 0)
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(.bottom, Self.floatingGap)
+        }
+    }
+
+    /// Mutation errors stay until dismissed; an undoable change shows for a few seconds.
+    private var activeToast: (text: String, isError: Bool, action: () -> Void)? {
+        if let mutationError {
+            return (mutationError, true, { self.mutationError = nil })
+        }
+        if let undoToken {
+            return (undoText, false, { Task { await undo(undoToken) } })
+        }
+        return nil
     }
 
     private var mailTab: some View {
         List {
             searchField
+            if !offline { chipRow }
             if uncertainCount > 0 {
                 DecisionBanner(text: decisionText, action: "Review") { showOutbox = true }
                     .listRowInsets(EdgeInsets())
@@ -327,11 +394,6 @@ struct MailboxView: View {
             if let error {
                 Text(error).foregroundStyle(.red)
                 Button("Retry") { Task { await load(reset: true) } }
-            }
-            if let mutationError { Text(mutationError).foregroundStyle(.red) }
-            if let undoToken {
-                Button("Undo last change") { Task { await undo(undoToken) } }
-                    .disabled(mutating)
             }
             // Offline, one banner or one empty state explains everything; no stacked errors.
             if let catalogError, !offline {
@@ -388,6 +450,15 @@ struct MailboxView: View {
             } else if rows.isEmpty && error == nil && loadedPage >= 0 && skipped == 0 {
                 ContentUnavailableView("No messages", systemImage: "tray")
             }
+            if canCompose {
+                // Room under the last row for the floating compose button.
+                Color.clear
+                    .frame(height: Self.fabSize + Self.floatingGap)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .accessibilityHidden(true)
+            }
         }
         .listStyle(.plain)
         .coordinateSpace(name: "mailRows")
@@ -396,6 +467,7 @@ struct MailboxView: View {
         .environment(\.defaultMinListHeaderHeight, 0)
         .environment(\.defaultMinListRowHeight, 1)
         .nmScreenBackground()
+        .nmClearsTabBar()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openedMessage) { message in
@@ -427,25 +499,42 @@ struct MailboxView: View {
             OfflineChangesView(server: server, tagColors: tagColors)
         }
         .navigationDestination(isPresented: $showOutbox) {
-            OutboxView(server: server, onEdit: { composer = $0 }, onSessionExpired: onSessionExpired)
+            OutboxView(
+                server: server, onEdit: { composer = $0 }, onSessionExpired: onSessionExpired,
+                onOpenSent: (mailboxes + folders).first { $0.name.lowercased() == "sent" }.map { box in
+                    { showOutbox = false; choose(box) }
+                })
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    showDrawer = true
-                } label: {
-                    Image(systemName: "line.3.horizontal")
+                if selecting {
+                    Button("Done") {
+                        selecting = false
+                        selection = []
+                    }
+                    .fontWeight(.semibold)
+                } else {
+                    Button {
+                        showDrawer = true
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                    }
+                    .accessibilityLabel("Mailboxes and accounts")
                 }
-                .accessibilityLabel("Mailboxes and accounts")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if selecting { selectionMenu } else { optionsMenu }
             }
             ToolbarItem(placement: .principal) {
+                if selecting {
+                    Text("\(selection.count) selected")
+                        .font(.headline)
+                        .frame(minHeight: 44)
+                } else {
                 Button { showSync = true } label: {
                     VStack(spacing: 0) {
                         Text(title).font(.headline)
-                        headerSubtitle.font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                        headerSubtitle.font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -453,10 +542,16 @@ struct MailboxView: View {
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("Shows sync and connection status")
+                }
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if canCompose, !selecting { composeButton }
+        .overlay { floatingLayer }
+        .animation(.easeOut(duration: 0.2), value: undoToken)
+        .task(id: undoToken) {
+            // The undo offer fades after a few seconds; a new change replaces it at once.
+            guard undoToken != nil else { return }
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { undoToken = nil }
         }
         .sheet(isPresented: $showSync) {
             SyncStatusSheet(
@@ -465,13 +560,18 @@ struct MailboxView: View {
                 onStatus: { syncStatus = $0 }, onSessionExpired: onSessionExpired
             )
             .presentationDetents([.medium, .large])
+            .nmSheetChrome()
         }
         .sheet(isPresented: $showLabels) {
             if let labels {
-                LabelChangesView(labels: labels, tagColors: tagColors) { add, remove in
+                LabelChangesView(
+                    labels: labels, tagColors: tagColors,
+                    selectedTags: rows.filter { selection.contains($0.id) }.map { Set($0.message.tags) }
+                ) { add, remove in
                     let ids = selectedIDs
                     Task { await mutate(path: ["tags"], ids: ids, add: add, remove: remove) }
                 }
+                .nmSheetChrome()
             }
         }
         .refreshable {
@@ -492,18 +592,22 @@ struct MailboxView: View {
     private var searchField: some View {
         HStack {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search with notmuch syntax", text: $searchText)
+            TextField("Search mail", text: $searchText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit {
                     let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    scope.query = query.isEmpty ? "tag:inbox" : query
-                    searchText = scope.query
+                    chip = .all
+                    chipBase = nil
+                    scope.query = query.isEmpty ? ListStart.inboxQuery : query
+                    searchText = query.isEmpty ? "" : scope.query
                 }
                 .accessibilityLabel("Search mail with notmuch query syntax")
-            if searchText != scope.query {
-                Button("Reset search", systemImage: "xmark.circle.fill") { searchText = scope.query }
+            if !searchText.isEmpty, searchText != baseQuery {
+                Button("Reset search", systemImage: "xmark.circle.fill") {
+                    searchText = baseQuery == ListStart.inboxQuery ? "" : baseQuery
+                }
                     .labelStyle(.iconOnly)
                     .foregroundStyle(.secondary)
                     .buttonStyle(.borderless)
@@ -518,9 +622,94 @@ struct MailboxView: View {
         .listRowBackground(Color.nmBackground)
     }
 
+    /// The query before any chip refinement: what the mailbox or search field stands for.
+    private var baseQuery: String { chipBase ?? scope.query }
+
+    private struct ChipCountsKey: Equatable {
+        let base: String
+        let account: String?
+        let revision: String?
+        let offline: Bool
+    }
+
     private var title: String {
-        if let box = (mailboxes + folders).first(where: { $0.query == scope.query }) { return box.name }
-        return scope.query == "tag:inbox" ? "Inbox" : "Search"
+        if let box = (mailboxes + folders).first(where: { $0.query == baseQuery }) { return box.name }
+        return baseQuery == "tag:inbox" ? "Inbox" : "Search"
+    }
+
+    private func select(chip next: ScopeChip) {
+        let base = baseQuery
+        chip = next
+        chipBase = next == .all ? nil : base
+        scope.query = next.refine(base)
+    }
+
+    /// 32pt scroll row of All / Unread / Has attachment; counts are left out when they fail.
+    private var chipRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                ForEach(ScopeChip.allCases) { item in
+                    Button { select(chip: item) } label: {
+                        Text(chipCounts[item].map { "\(item.title) \($0)" } ?? item.title)
+                            .font(.system(size: 13, weight: chip == item ? .semibold : .regular))
+                            .foregroundStyle(chip == item ? Color.accentColor : Color.nmMuted)
+                            .padding(.horizontal, 16)
+                            .frame(height: 32)
+                            .nmSelectedPill(chip == item)
+                            .contentShape(Rectangle().inset(by: -6))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.title)
+                    .accessibilityValue(chipCounts[item].map { "\($0)" } ?? "")
+                    .accessibilityAddTraits(chip == item ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+        .frame(height: 32)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.nmBackground)
+    }
+
+    private var chipScopeKey: String { "\(scope.account ?? "")\u{1F}\(baseQuery)" }
+
+    @MainActor private func loadChipCounts() async {
+        guard !offline else { chipCounts = [:]; return }
+        let scopeKey = chipScopeKey
+        let base = baseQuery
+        let account = scope.account
+        do {
+            let body = try MailCounts.chipBody(base: base, account: account)
+            let (data, _) = try await server.request(["search", "metadata"], method: "POST", body: body)
+            let response = try MailServer.decode(MailCounts.Response.self, from: data)
+            guard !Task.isCancelled else { return }
+            chipCounts = MailCounts.chipTotals(response)
+            chipCountsFor = scopeKey
+        } catch {
+            if !Task.isCancelled { chipCounts = [:]; chipCountsFor = "" }
+        }
+    }
+
+    /// Unread counts beside the drawer's mailboxes; opening the drawer is what asks for them.
+    @MainActor private func loadDrawerCounts() async {
+        guard !offline else { return }
+        let queries = Array(Set((mailboxes + folders).map(\.query))).sorted()
+        guard !queries.isEmpty else { return }
+        let account = scope.account
+        var next: [String: Int] = [:]
+        do {
+            let bodies = try MailCounts.unreadBodies(queries: queries, account: account)
+            for (index, body) in bodies.enumerated() {
+                let (data, _) = try await server.request(["search", "metadata"], method: "POST", body: body)
+                let response = try MailServer.decode(MailCounts.Response.self, from: data)
+                let start = index * 25
+                next.merge(MailCounts.unreadByQuery(response, queries: Array(queries[start..<min(start + 25, queries.count)]))) { $1 }
+            }
+            drawerCounts = next
+        } catch {
+            drawerCounts = next
+        }
     }
 
     private var optionsMenu: some View {
@@ -573,7 +762,7 @@ struct MailboxView: View {
     private var selectedIDs: [String] { rows.map(\.id).filter { selection.contains($0) } }
 
     private var selectionMenu: some View {
-        Menu("\(selection.count) selected", systemImage: "checkmark.circle") {
+        Menu("Selection actions", systemImage: "ellipsis.circle") {
             Button("Select loaded messages") { selection = Set(rows.map(\.id)) }
             Button("Select unread", systemImage: "envelope.badge") { selection = RowSelection.unread(shownRows) }
             Button("Select read", systemImage: "envelope.open") { selection = RowSelection.read(shownRows) }
@@ -589,10 +778,6 @@ struct MailboxView: View {
                     openLabels(for: selectedIDs)
                 }
                 .disabled(selection.isEmpty || mutating)
-            }
-            Button("Done") {
-                selecting = false
-                selection = []
             }
         }
     }
@@ -612,6 +797,7 @@ struct MailboxView: View {
         guard let revision else { return }
         mutating = true
         mutationError = nil
+        undoToken = nil
         defer { mutating = false }
         do {
             let input = MessageMutation(
@@ -620,6 +806,7 @@ struct MailboxView: View {
             )
             let result = try await server.mutate(path, body: MailServer.json(input), durable: durable)
             undoToken = result.undoToken
+            undoText = MutationToast.message(forPath: path)
             mutationError = result.issue(expected: ids)
             selecting = false
             selection = []
@@ -692,13 +879,16 @@ struct MailboxView: View {
         guard !startApplied else { return }
         startApplied = true
         let wanted = ListStart.parse(listStart).query(lastSearch: lastSearchQuery, folders: folders)
-        guard wanted != scope.query, scope.query == ListStart.inboxQuery, searchText == scope.query else { return }
-        searchText = wanted
+        guard wanted != scope.query, scope.query == ListStart.inboxQuery,
+              searchText.isEmpty || searchText == scope.query else { return }
+        searchText = ""
         scope.query = wanted
     }
 
     private func choose(_ box: Mailbox) {
-        searchText = box.query
+        searchText = ""
+        chip = .all
+        chipBase = nil
         scope.query = box.query
     }
 
@@ -714,8 +904,9 @@ struct MailboxView: View {
             thread: count > 1 ? "\(count)" : nil,
             labels: message.tags,
             tagColors: tagColors,
+            attachment: message.tags.contains("attachment"),
             hiddenTags: hiddenTags,
-            viewingTag: TagChips.exactTag(inQuery: scope.query)
+            viewingTag: TagChips.exactTag(inQuery: baseQuery)
         )
         if selecting {
             Button {
@@ -748,11 +939,26 @@ struct MailboxView: View {
             }
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets())
-            .swipeActions(allowsFullSwipe: false) {
+            // Swipe right: archive (full swipe archives). Swipe left: read/unread, and a full
+            // swipe moves the message to Trash (the outermost button).
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 if canWrite, !scope.threaded {
-                    Button("Archive", systemImage: "archivebox") {
+                    Button(MailAction.archive.title, systemImage: MailAction.archive.symbol) {
                         Task { await apply(.archive, ids: [row.id]) }
                     }
+                    .tint(.accentColor)
+                }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if canWrite, !scope.threaded {
+                    Button(MailAction.trash.title, systemImage: MailAction.trash.symbol, role: .destructive) {
+                        Task { await apply(.trash, ids: [row.id]) }
+                    }
+                    Button(row.unread ? MailAction.markRead.title : MailAction.markUnread.title,
+                           systemImage: row.unread ? MailAction.markRead.symbol : MailAction.markUnread.symbol) {
+                        Task { await apply(row.unread ? .markRead : .markUnread, ids: [row.id]) }
+                    }
+                    .tint(.blue)
                 }
             }
             .contextMenu {

@@ -62,6 +62,36 @@ enum SmartFolderRules {
     }
 }
 
+/// Search operators offered as chips under the query field.
+enum SmartFolderOperators {
+    static let all = ["from:", "to:", "tag:", "date:", "is:unread"]
+
+    /// Appends `token` to `query`, separated by one space when the query does not already end in whitespace.
+    static func insert(_ token: String, into query: String) -> String {
+        if query.isEmpty { return token }
+        if query.last?.isWhitespace == true { return query + token }
+        return query + " " + token
+    }
+}
+
+/// Live "N messages match" line of the folder editor.
+enum SmartFolderPreview {
+    static let debounce = Duration.milliseconds(600)
+
+    /// Body of `POST /search/metadata` counting `query`.
+    static func countBody(query: String) throws -> Data {
+        let body: [String: Any] = [
+            "account": NSNull(), "labels": [String](),
+            "queries": [["name": "preview", "query": query]],
+        ]
+        return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    static func summary(count: Int) -> String {
+        count == 1 ? "1 message matches" : "\(count) messages match"
+    }
+}
+
 struct SmartFolderDraft: Identifiable, Equatable {
     let id = UUID()
     var name: String
@@ -102,12 +132,30 @@ struct SmartFolderEditorView: View {
             Section {
                 ForEach(folders) { folder in
                     Button { editing = folder } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(folder.name).font(.system(size: 15, weight: .medium)).foregroundStyle(Color.nmText)
-                            Text(folder.query).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.nmMuted).lineLimit(2)
+                        HStack(spacing: 12) {
+                            Image(systemName: "bookmark")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 32, height: 32)
+                                .background(Color.nmAccentSoft, in: RoundedRectangle(cornerRadius: 8))
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(folder.name).font(.system(size: 16)).foregroundStyle(Color.nmText)
+                                Text(folder.query)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(Color.nmMuted).lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.nmFaint)
+                                .accessibilityHidden(true)
                         }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .listRowBackground(Color.nmPanel)
+                    .listRowSeparatorTint(Color.nmDivider)
                 }
                 .onDelete { folders.remove(atOffsets: $0) }
                 .onMove { folders.move(fromOffsets: $0, toOffset: $1) }
@@ -116,6 +164,9 @@ struct SmartFolderEditorView: View {
                 }
             } header: {
                 SectionHeader("Folders appear in this order").listRowInsets(EdgeInsets())
+            } footer: {
+                Text("Create one from any search with \u{201C}Save as folder\u{201D}.")
+                    .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
             }
         }
         .listSectionSpacing(.compact)
@@ -141,6 +192,7 @@ struct SmartFolderEditorView: View {
         }
         .sheet(item: $editing) { draft in
             SmartFolderForm(
+                server: server,
                 draft: draft,
                 otherNames: folders.filter { $0.id != draft.id }.map(\.name)
             ) { saved in
@@ -150,6 +202,7 @@ struct SmartFolderEditorView: View {
                     folders.append(saved)
                 }
             }
+            .nmSheetChrome()
         }
         .sheet(item: $conflict) { conflict in
             SmartFolderConflictView(
@@ -157,6 +210,7 @@ struct SmartFolderEditorView: View {
                 onAdopt: { adopt(conflict.current, keepingEdits: false) },
                 onReapply: { adopt(conflict.current, keepingEdits: true) }
             )
+            .nmSheetChrome()
         }
     }
 
@@ -230,6 +284,7 @@ struct SmartFolderEditorView: View {
 }
 
 private struct SmartFolderForm: View {
+    let server: MailServer
     let draft: SmartFolderDraft
     let otherNames: [String]
     let onSave: (SmartFolderDraft) -> Void
@@ -237,6 +292,8 @@ private struct SmartFolderForm: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var query = ""
+    @State private var matchText: String?
+    @State private var matchFailed = false
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -256,13 +313,52 @@ private struct SmartFolderForm: View {
                 }
                 Section("Notmuch query") {
                     TextField("tag:inbox and tag:unread", text: $query, axis: .vertical)
+                        .font(.system(size: 15, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .lineLimit(2...6)
                         .nmListField()
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(SmartFolderOperators.all, id: \.self) { token in
+                                Button { query = SmartFolderOperators.insert(token, into: query) } label: {
+                                    Text(token)
+                                        .font(.system(size: 13, design: .monospaced))
+                                        .foregroundStyle(Color.nmText)
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: 44)
+                                        .background(Color.nmRaised, in: Capsule())
+                                        .overlay(Capsule().stroke(Color.nmLine))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Insert \(token)")
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.nmBackground)
+                    HStack {
+                        Text(matchText ?? (trimmedQuery.isEmpty ? "Type a query to count matches" : "Counting…"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(matchFailed ? Color.nmWarn : Color.nmMuted)
+                        Spacer()
+                        Button("Preview results") {
+                            let text = trimmedQuery
+                            dismiss()
+                            SearchRouter.shared.open(text)
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(minHeight: 44)
+                        .buttonStyle(.borderless)
+                        .disabled(trimmedQuery.isEmpty)
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14))
+                    .listRowBackground(Color.nmBackground)
                 }
                 if let problem { Text(problem).foregroundStyle(.orange) }
             }
+            .nmScreenBackground()
             .navigationTitle(draft.name.isEmpty ? "New smart folder" : "Edit smart folder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -282,6 +378,33 @@ private struct SmartFolderForm: View {
         .onAppear {
             name = draft.name
             query = draft.query
+        }
+        .task(id: query) { await countMatches() }
+    }
+
+    /// Counts the query through the existing metadata endpoint. A failure is shown, never hidden.
+    @MainActor private func countMatches() async {
+        let text = trimmedQuery
+        matchFailed = false
+        guard !text.isEmpty else { matchText = nil; return }
+        matchText = nil
+        try? await Task.sleep(for: SmartFolderPreview.debounce)
+        if Task.isCancelled { return }
+        do {
+            let (data, _) = try await server.request(
+                ["search", "metadata"], method: "POST", body: SmartFolderPreview.countBody(query: text))
+            let metadata = try MailServer.decode(LabelContract.Metadata.self, from: data)
+            if Task.isCancelled { return }
+            if let total = metadata.queries.first?.total {
+                matchText = SmartFolderPreview.summary(count: total)
+            } else {
+                matchFailed = true
+                matchText = "This query could not be counted."
+            }
+        } catch {
+            if Task.isCancelled { return }
+            matchFailed = true
+            matchText = "Match count unavailable: \(error.localizedDescription)"
         }
     }
 }
@@ -321,6 +444,7 @@ private struct SmartFolderConflictView: View {
                     Button("Keep editing", role: .cancel) { dismiss() }
                 }
             }
+            .nmScreenBackground()
             .navigationTitle("Smart folders changed")
             .navigationBarTitleDisplayMode(.inline)
         }

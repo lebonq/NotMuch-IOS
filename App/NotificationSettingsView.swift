@@ -4,6 +4,13 @@ import UserNotifications
 
 /// Server-wide notification policy, shared with the desktop and the PWA
 /// (`GET/PUT /preferences`, `notifications` and `hide_notification_content`).
+/// Local sample shown under "Content". Fake data only; nothing is sent or read from the mailbox.
+enum NotificationSample {
+    static func lines(hideContent: Bool) -> (title: String, body: String) {
+        hideContent ? ("New mail", "One new message") : ("Studio North", "Project update")
+    }
+}
+
 struct NotificationPreferences: Codable, Equatable {
     var enabled: Bool
     /// `all`, `inbox` or `folders`.
@@ -108,21 +115,31 @@ struct NotificationSettingsView: View {
     }
 
     private var deviceSection: some View {
-        Section(header: SectionHeader("This iPhone")) {
+        Section {
             HStack(spacing: 12) {
                 Image(systemName: deviceEnabled && permission != .denied ? "bell" : "bell.slash")
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 28)
+                    .frame(width: 32, height: 32)
+                    .background(Color.nmAccentSoft, in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(heading).font(.system(size: 15, weight: .semibold))
                     Text(deviceDetail).font(.caption).foregroundStyle(Color.nmMuted)
                 }
+                Spacer(minLength: 4)
+                if !deviceEnabled && supported {
+                    Button("Turn on") { Task { await setDevice(true) } }
+                        .buttonStyle(.borderedProminent)
+                        .frame(minHeight: 44)
+                }
             }
+            .frame(minHeight: 44)
             Toggle("New-mail notifications", isOn: Binding(
                 get: { deviceEnabled },
                 set: { on in Task { await setDevice(on) } }
             ))
+            .tint(Color.accentColor)
             .disabled(!supported)
             if deviceEnabled {
                 Toggle("Play a sound", isOn: $sound)
@@ -148,7 +165,10 @@ struct NotificationSettingsView: View {
                 }
                 .buttonStyle(.borderless)
             }
-            Text("iOS decides when the app may check in the background, often every 15 minutes to a few hours. While the app is open, new mail is announced within seconds. Each new message gets its own notification; tap it to open the conversation.")
+        } header: {
+            SectionHeader("This iPhone")
+        } footer: {
+            Text("iOS decides when the app checks in the background, often every 15 minutes to a few hours. Open app: within seconds.")
                 .font(.caption)
                 .foregroundStyle(Color.nmMuted)
         }
@@ -174,39 +194,35 @@ struct NotificationSettingsView: View {
 
     @ViewBuilder
     private func serverSection(_ draft: Binding<ServerNotificationSettings>) -> some View {
-        Section(header: SectionHeader("Your server")) {
+        Section {
             Toggle("Announce new mail", isOn: draft.preferences.enabled)
+                .tint(Color.accentColor)
             if !isAdmin {
                 Label("Read-only: only a server administrator can change these settings.", systemImage: "lock")
                     .font(.caption).foregroundStyle(Color.nmMuted)
             }
-            Text("These settings apply to every device: the desktop, the PWA and this iPhone.")
+        } header: {
+            SectionHeader("Your server")
+        } footer: {
+            Text("Applies to the desktop, the PWA and this iPhone.")
                 .font(.caption).foregroundStyle(Color.nmMuted)
         }
         .listRowBackground(Color.nmPanel)
         .disabled(!isAdmin)
 
-        Section(header: SectionHeader("Content")) {
+        Section {
             Picker("Content", selection: draft.hideContent) {
                 Text("Sender and subject").tag(false)
                 Text("New mail only").tag(true)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            HStack(spacing: 10) {
-                Text("N")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 26, height: 26)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(draft.wrappedValue.hideContent ? "New mail" : "Sender").font(.system(size: 14, weight: .semibold))
-                    Text(draft.wrappedValue.hideContent ? "One new message" : "Message subject")
-                        .font(.caption).foregroundStyle(Color.nmMuted)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Preview")
+            sampleNotification(hideContent: draft.wrappedValue.hideContent)
+        } header: {
+            SectionHeader("Content")
+        } footer: {
+            Text("Sample only. It shows what a notification looks like with this choice.")
+                .font(.caption).foregroundStyle(Color.nmMuted)
         }
         .listRowBackground(Color.nmPanel)
         .disabled(!isAdmin)
@@ -266,6 +282,28 @@ struct NotificationSettingsView: View {
             }
             .listRowBackground(Color.nmPanel)
         }
+    }
+
+    private func sampleNotification(hideContent: Bool) -> some View {
+        let lines = NotificationSample.lines(hideContent: hideContent)
+        return HStack(spacing: 10) {
+            Image(systemName: "envelope.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color.nmBackground)
+                .frame(width: 30, height: 30)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(lines.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.nmText)
+                Text(lines.body).font(.system(size: 13)).foregroundStyle(Color.nmMuted)
+            }
+            Spacer(minLength: 0)
+            Text("now").font(.system(size: 11)).foregroundStyle(Color.nmFaint)
+        }
+        .padding(10)
+        .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Sample notification: \(lines.title), \(lines.body)")
     }
 
     private func membership(_ name: String, in list: Binding<[String]>) -> Binding<Bool> {

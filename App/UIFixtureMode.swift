@@ -60,7 +60,10 @@ final class UIFixtureProtocol: URLProtocol {
             body = Data(html.utf8)
         } else if let entry, let json = entry["json"] {
             headers["Content-Type"] = "application/json"
-            body = (try? JSONSerialization.data(withJSONObject: json, options: [.fragmentsAllowed])) ?? Data()
+            let answer = Self.metadataAnswer(for: request, fallback: json)
+                ?? Self.actionAnswer(for: request, fallback: json)
+                ?? Self.draftSaveAnswer(for: request, fallback: json) ?? json
+            body = (try? JSONSerialization.data(withJSONObject: answer, options: [.fragmentsAllowed])) ?? Data()
         } else {
             status = 404
             headers["Content-Type"] = "application/json"
@@ -74,5 +77,61 @@ final class UIFixtureProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+
+    /// `POST /search/metadata` answers one entry per requested query, in request order, so the scope
+    /// chips and mailbox counts line up with what the app asked. Unread-refined queries count 2 and
+    /// attachment queries 1; the rest count 4. Requests without queries keep the fixture's static answer.
+    private static func metadataAnswer(for request: URLRequest, fallback: Any) -> Any? {
+        guard request.httpMethod == "POST", request.url?.path.hasSuffix("/search/metadata") == true,
+              let data = requestBody(request),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let asked = object["queries"] as? [[String: Any]], !asked.isEmpty else { return nil }
+        let queries: [[String: Any]] = asked.map { item in
+            let query = item["query"] as? String ?? ""
+            let unread = query.contains("is:unread")
+            let total = unread ? 2 : (query.contains("tag:attachment") ? 1 : 4)
+            return ["name": item["name"] as? String ?? "", "total": total, "unread": 2, "error": NSNull()]
+        }
+        var result = fallback as? [String: Any] ?? [:]
+        result["queries"] = queries
+        return result
+    }
+
+    /// `POST /actions/*` reports every requested id as updated and offers an undo token, so a
+    /// swipe in a screenshot test shows the result toast.
+    private static func actionAnswer(for request: URLRequest, fallback: Any) -> Any? {
+        guard request.httpMethod == "POST", request.url?.path.contains("/actions/") == true,
+              let data = requestBody(request),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ids = object["ids"] as? [String] else { return nil }
+        var result = fallback as? [String: Any] ?? [:]
+        result["updates"] = ids.map { ["id": $0, "errors": [String]()] as [String: Any] }
+        return result
+    }
+
+    /// `PUT /drafts/*` (autosave) answers with the saved fields echoed back, so typing is kept.
+    private static func draftSaveAnswer(for request: URLRequest, fallback: Any) -> Any? {
+        guard request.httpMethod == "PUT", request.url?.path.contains("/drafts/") == true,
+              let data = requestBody(request),
+              let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var result = fallback as? [String: Any] ?? [:]
+        for (key, value) in fields { result[key] = value }
+        return result
+    }
+
+    private static func requestBody(_ request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
 }
 #endif

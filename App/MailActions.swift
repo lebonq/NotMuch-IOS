@@ -99,39 +99,36 @@ struct OperationStatus: Decodable {
 }
 
 struct LabelChangesView: View {
-    private enum Change: String, CaseIterable {
-        case keep = "Keep", add = "Add", remove = "Remove"
-    }
-
     let labels: [String]
     var tagColors: [String: String] = [:]
+    /// Tags of each selected message. Empty when the caller does not know them: every label then
+    /// starts off and a tap cycles add, remove, unchanged.
+    var selectedTags: [Set<String>] = []
     let onApply: ([String], [String]) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var changes: [String: Change] = [:]
+    @State private var edit: BatchLabelEdit
     @State private var newLabel = ""
     @State private var query = ""
 
-    private func changeRow(_ label: String) -> some View {
-        let current = changes[label, default: .keep]
-        return HStack(spacing: 8) {
-            TagBadge(name: label, override: tagColors[label])
-            Spacer(minLength: 8)
-            Picker(label, selection: Binding(
-                get: { changes[label, default: .keep] },
-                set: { changes[label] = $0 }
-            )) {
-                ForEach(Change.allCases, id: \.self) { change in
-                    Text(change.rawValue).tag(change)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 180)
-            .accessibilityLabel(label)
-            .accessibilityValue(current.rawValue)
-        }
-        .listRowBackground(Color.nmPanel)
-        .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+    init(
+        labels: [String], tagColors: [String: String] = [:], selectedTags: [Set<String>] = [],
+        onApply: @escaping ([String], [String]) -> Void
+    ) {
+        self.labels = labels
+        self.tagColors = tagColors
+        self.selectedTags = selectedTags
+        self.onApply = onApply
+        _edit = State(initialValue: BatchLabelEdit(selection: selectedTags))
+    }
+
+    private var trimmed: String { newLabel.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var pendingCount: Int {
+        edit.changeCount + (trimmed.isEmpty || edit.add.contains(trimmed) ? 0 : 1)
+    }
+
+    private func dot(_ name: String) -> Color {
+        MailStyle.color(hex: TagBadge(name: name, override: tagColors[name]).resolvedColor)
     }
 
     var body: some View {
@@ -139,7 +136,13 @@ struct LabelChangesView: View {
             List {
                 let shown = LabelCatalog.filter(labels, query: query)
                 Section {
-                    ForEach(shown, id: \.self) { changeRow($0) }
+                    ForEach(shown, id: \.self) { label in
+                        TriStateCheckRow(name: label, dot: dot(label), state: edit.state(label)) {
+                            edit.tap(label)
+                        }
+                        .listRowBackground(Color.nmPanel)
+                        .listRowInsets(EdgeInsets())
+                    }
                     TextField("New label", text: $newLabel)
                         .font(.system(size: 15))
                         .textInputAutocapitalization(.never)
@@ -157,18 +160,16 @@ struct LabelChangesView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Apply") {
-                        var add = changes.filter { $0.value == .add }.map(\.key)
+                    Button(pendingCount == 0 ? "Apply" : "Apply · \(pendingCount)") {
+                        var add = edit.add
                         if !trimmed.isEmpty { add.append(trimmed) }
-                        let remove = changes.filter { $0.value == .remove && $0.key != trimmed }.map(\.key)
-                        onApply(Array(Set(add)).sorted(), remove.sorted())
+                        let remove = edit.remove.filter { $0 != trimmed }
+                        onApply(Array(Set(add)).sorted(), remove)
                         dismiss()
                     }
-                    .disabled(trimmed.isEmpty && changes.values.allSatisfy { $0 == .keep })
+                    .disabled(pendingCount == 0)
                 }
             }
         }
     }
-
-    private var trimmed: String { newLabel.trimmingCharacters(in: .whitespacesAndNewlines) }
 }

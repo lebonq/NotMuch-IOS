@@ -33,4 +33,28 @@ final class SearchQueryTests: XCTestCase {
         XCTAssertEqual(list.first, "q9")
         XCTAssertEqual(RecentQueries.push("  ", into: list, limit: 8), list)
     }
+
+    func testClearForgetsRecentSearches() {
+        let defaults = UserDefaults(suiteName: "RecentQueriesClearTests")!
+        defaults.removePersistentDomain(forName: "RecentQueriesClearTests")
+        defaults.set(["a", "b"], forKey: "recent")
+        RecentQueries.clear(key: "recent", defaults: defaults)
+        XCTAssertNil(defaults.stringArray(forKey: "recent"))
+    }
+
+    func testOperatorTypoSuggestions() {
+        XCTAssertEqual(OperatorHint.suggestion(for: "form:camille")?.word, "from:camille")
+        XCTAssertEqual(OperatorHint.suggestion(for: "tga:work")?.query, "tag:work")
+        XCTAssertEqual(OperatorHint.suggestion(for: "frm:camille")?.word, "from:camille")
+        XCTAssertEqual(OperatorHint.suggestion(for: "frm:camille")?.typo, "frm:")
+        XCTAssertEqual(OperatorHint.suggestion(for: "tag:a -tga:b")?.fix, "-tag:")
+        XCTAssertEqual(OperatorHint.suggestion(for: "tag:a -tga:b")?.query, "tag:a -tag:b")
+    }
+
+    func testNoHintForKnownOrDistantOperators() {
+        XCTAssertNil(OperatorHint.suggestion(for: "from:camille tag:work"))
+        XCTAssertNil(OperatorHint.suggestion(for: "hello world"))
+        XCTAssertNil(OperatorHint.suggestion(for: "https://example.test"))
+        XCTAssertNil(OperatorHint.suggestion(for: "zzzz:x"))
+    }
 }

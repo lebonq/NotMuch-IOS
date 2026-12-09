@@ -134,6 +134,16 @@ struct ReaderPatch: Encodable, Equatable {
         markRead: "opened", links: "browser", senderAddress: false)
 }
 
+/// Reading defaults save themselves after a short pause; this is the pure part of that.
+enum ReaderAutosave {
+    static let debounce = Duration.milliseconds(700)
+
+    /// What would be written for `current`; empty when nothing changed.
+    static func patch(saved: ReaderPreferences, current: ReaderPreferences) -> ReaderPatch {
+        ReaderPatch.diff(from: saved, to: current)
+    }
+}
+
 struct PreferencesPatch: Encodable, Equatable {
     var reader: ReaderPatch?
     var composition: CompositionPatch?

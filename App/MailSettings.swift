@@ -84,6 +84,7 @@ struct MailSettings: View {
                     } label: { settingsRow("Pair another device", "Show a code or QR to sign in elsewhere", "qrcode") }
                 }
                 .listRowBackground(Color.nmPanel)
+                .listRowSeparatorTint(Color.nmDivider)
             }
             if shows(.lookAndFeel) {
                 Section(header: SectionHeader("Look and feel")) {
@@ -93,6 +94,9 @@ struct MailSettings: View {
                         Text("Dark").tag("dark")
                     }
                     .pickerStyle(.segmented)
+                    .padding(2)
+                    .background(Color.nmRaised, in: RoundedRectangle(cornerRadius: 9))
+                    .listRowSeparatorTint(Color.nmDivider)
                     accentPicker
                     Picker("List starts as", selection: $listStart) {
                         Text("Inbox").tag(ListStart.inbox.stored)
@@ -103,6 +107,7 @@ struct MailSettings: View {
                     }
                 }
                 .listRowBackground(Color.nmPanel)
+                .listRowSeparatorTint(Color.nmDivider)
             }
             if shows(.composing), compositionLoaded {
                 Section(header: SectionHeader("Composing")) {
@@ -125,12 +130,13 @@ struct MailSettings: View {
                     Toggle("Warn on empty subject", isOn: $composition.warnEmptySubject)
                 }
                 .listRowBackground(Color.nmPanel)
+                .listRowSeparatorTint(Color.nmDivider)
                 .disabled(!isAdmin)
             }
             }
             Group {
             if shows(.reading), let reader = Binding($reader) {
-                Section(header: SectionHeader("Reading defaults")) {
+                Section {
                     Picker("Message format", selection: reader.preferText) {
                         Text("Plain text").tag(true)
                         Text("Formatted").tag(false)
@@ -147,13 +153,14 @@ struct MailSettings: View {
                         Text("Contacts").tag("contacts")
                         Text("Automatic").tag("automatic")
                     }
-                    if isAdmin {
-                        Button { Task { await saveReader() } } label: { Text("Save reading defaults").nmSecondaryButton() }
-                            .buttonStyle(.borderless)
-                            .disabled(self.reader == savedReader)
-                    }
+                } header: {
+                    SectionHeader("Reading defaults")
+                } footer: {
+                    Text("Changes save automatically and apply on all your devices.")
+                        .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
                 }
                 .listRowBackground(Color.nmPanel)
+                .listRowSeparatorTint(Color.nmDivider)
                 .disabled(!isAdmin)
             }
             if shows(.sync), capabilities?.permissions.contains("sync") == true {
@@ -175,6 +182,7 @@ struct MailSettings: View {
                     }
                 }
                 .listRowBackground(Color.nmPanel)
+                .listRowSeparatorTint(Color.nmDivider)
             }
             if shows(.notifications) {
             Section(header: SectionHeader("Notifications")) {
@@ -186,6 +194,7 @@ struct MailSettings: View {
                 } label: { settingsRow("Notifications", "New-mail alerts on this iPhone", "bell") }
             }
             .listRowBackground(Color.nmPanel)
+                .listRowSeparatorTint(Color.nmDivider)
             }
             if shows(.organisation) {
             Section(header: SectionHeader("Mail organisation")) {
@@ -205,6 +214,7 @@ struct MailSettings: View {
                 }
             }
             .listRowBackground(Color.nmPanel)
+                .listRowSeparatorTint(Color.nmDivider)
             }
             if shows(.offline) {
             Section {
@@ -228,6 +238,7 @@ struct MailSettings: View {
                 }
             }
             .listRowBackground(Color.nmPanel)
+                .listRowSeparatorTint(Color.nmDivider)
             }
             if shows(.contacts) {
             Section(header: SectionHeader("Contacts and accounts")) {
@@ -244,6 +255,7 @@ struct MailSettings: View {
                 } label: { settingsRow("Accounts and sending identities", "Filters, sending and sync", "person.crop.circle") }
             }
             .listRowBackground(Color.nmPanel)
+                .listRowSeparatorTint(Color.nmDivider)
             }
             if shows(.backup) {
                 Section(header: SectionHeader("Backup")) {
@@ -257,6 +269,7 @@ struct MailSettings: View {
                     }
                 }
                 .listRowBackground(Color.nmPanel)
+                .listRowSeparatorTint(Color.nmDivider)
             }
             }
         }
@@ -271,7 +284,9 @@ struct MailSettings: View {
         .onChange(of: accent) { _, _ in rebuildBackup() }
         .onChange(of: listStart) { _, _ in rebuildBackup() }
         .onChange(of: composition) { _, _ in Task { await saveComposition() } }
+        .task(id: reader) { await autosaveReader() }
         .nmScreenBackground()
+        .nmClearsTabBar()
         .listSectionSpacing(.compact)
         .environment(\.defaultMinListRowHeight, 38)
         .font(.system(size: 15))
@@ -354,7 +369,7 @@ struct MailSettings: View {
         HStack(spacing: 12) {
             InitialsAvatar(name: hostName, size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(hostName).font(.system(size: 15, weight: .semibold, design: .monospaced))
+                Text(hostName).font(.system(size: 15, weight: .semibold))
                 Text(isAdmin ? "Administrator" : "Signed in")
                     .font(.system(size: 12)).foregroundStyle(Color.nmMuted)
                 if let syncSummary {
@@ -379,19 +394,10 @@ struct MailSettings: View {
     }
 
     private func settingsRow(_ title: String, _ subtitle: String, _ symbol: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .foregroundStyle(Color.nmMuted)
-                .frame(width: 28)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).foregroundStyle(.primary)
-                Text(subtitle).font(.caption).foregroundStyle(Color.nmMuted)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityHint(subtitle)
+        SettingsRow(systemImage: symbol, title: title, detail: subtitle)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityHint(subtitle)
     }
 
     @MainActor private func load() async {
@@ -472,6 +478,18 @@ struct MailSettings: View {
             try document.write(to: url, options: .atomic)
             backupURL = url
         } catch { backupURL = nil }
+    }
+
+    /// Saves reading defaults shortly after the last change. A failed save restores the saved
+    /// values and shows the error at the top of the form.
+    @MainActor private func autosaveReader() async {
+        guard isAdmin, let reader, let savedReader,
+              !ReaderAutosave.patch(saved: savedReader, current: reader).isEmpty else { return }
+        try? await Task.sleep(for: ReaderAutosave.debounce)
+        while busy && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        if Task.isCancelled { return }
+        await saveReader()
+        if error != nil, let restored = self.savedReader { self.reader = restored }
     }
 
     @MainActor private func saveReader() async {
