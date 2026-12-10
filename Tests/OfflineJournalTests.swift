@@ -167,4 +167,78 @@ final class OfflineJournalTests: XCTestCase {
         XCTAssertFalse(OfflineJournal.isUnsent(URLError(.networkConnectionLost)))
         XCTAssertFalse(OfflineJournal.isUnsent(MailError("x", status: 500)))
     }
+
+    func testCancellationAndUnsentErrorsDoNotCountAsDeliveries() {
+        XCTAssertTrue(OfflineJournal.wasNotSent(CancellationError()))
+        XCTAssertTrue(OfflineJournal.wasNotSent(URLError(.cancelled)))
+        XCTAssertTrue(OfflineJournal.wasNotSent(URLError(.cannotFindHost)))
+        XCTAssertFalse(OfflineJournal.wasNotSent(URLError(.timedOut)))
+        XCTAssertFalse(OfflineJournal.wasNotSent(URLError(.networkConnectionLost)))
+        XCTAssertFalse(OfflineJournal.wasNotSent(MailError("x", status: 503)))
+    }
+
+    // MARK: Storage
+
+    private func temporaryDirectory() -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "journal-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private let origin = URL(string: "https://mail.example.test")!
+
+    @MainActor func testSavedEditsSurviveRebinding() throws {
+        let directory = temporaryDirectory()
+        let journal = OfflineJournal(directory: directory)
+        journal.bind(origin: origin)
+        journal.setFeatures(["logical_replay"])
+        try journal.record(path: ["tags"], ids: ["m1"], add: ["a"], summaries: [], label: "Labels")
+        XCTAssertNil(journal.storageProblem)
+
+        let reloaded = OfflineJournal(directory: directory)
+        reloaded.bind(origin: origin)
+        XCTAssertEqual(reloaded.entries.map(\.ids), [["m1"]])
+        XCTAssertNil(reloaded.storageProblem)
+    }
+
+    @MainActor func testMissingFileIsAnEmptyJournalWithoutProblem() {
+        let journal = OfflineJournal(directory: temporaryDirectory())
+        journal.bind(origin: origin)
+        XCTAssertTrue(journal.entries.isEmpty)
+        XCTAssertNil(journal.storageProblem)
+    }
+
+    @MainActor func testCorruptFileIsMovedAsideAndNotOverwritten() throws {
+        let directory = temporaryDirectory()
+        let seed = OfflineJournal(directory: directory)
+        seed.bind(origin: origin)
+        seed.setFeatures(["logical_replay"])
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
+        let garbage = Data("{ not json".utf8)
+        try garbage.write(to: file)
+
+        let journal = OfflineJournal(directory: directory)
+        journal.bind(origin: origin)
+        XCTAssertNotNil(journal.storageProblem)
+        journal.setFeatures(["logical_replay"])  // forces a save of the fresh journal
+
+        let names = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let aside = try XCTUnwrap(names.first { $0.lastPathComponent.contains(".corrupt-") })
+        XCTAssertEqual(try Data(contentsOf: aside), garbage)
+        XCTAssertTrue(names.contains(file))
+        XCTAssertNotEqual(try Data(contentsOf: file), garbage)
+    }
+
+    @MainActor func testWriteFailureIsPublishedAndClearedByNextSave() throws {
+        let directory = temporaryDirectory()
+        let journal = OfflineJournal(directory: directory)
+        journal.bind(origin: origin)
+        // A file where the directory should be makes the write fail.
+        try Data().write(to: directory)
+        journal.setFeatures(["logical_replay"])
+        XCTAssertNotNil(journal.storageProblem)
+        try FileManager.default.removeItem(at: directory)
+        journal.setFeatures(["logical_replay", "label_history"])
+        XCTAssertNil(journal.storageProblem)
+    }
 }

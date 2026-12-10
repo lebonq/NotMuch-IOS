@@ -17,6 +17,7 @@ struct OfflineChangesView: View {
 
     var body: some View {
         List {
+            if let problem = journal.storageProblem { Text(problem).foregroundStyle(Color.nmError).listRowBackground(Color.nmPanel) }
             if let error { Text(error).foregroundStyle(Color.nmError).listRowBackground(Color.nmPanel) }
             if journal.conflicts.isEmpty && journal.entries.isEmpty {
                 ContentUnavailableView(
