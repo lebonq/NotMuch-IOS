@@ -120,6 +120,9 @@ final class OfflineSync: ObservableObject {
                    let store = stamp.split(separator: ":").first {
                     OfflineJournal.shared.noteStore(String(store))
                 }
+                // Record (or check) the login even when nothing waits, so edits made offline
+                // later are tied to it.
+                _ = try? await OfflineJournal.shared.verifyIdentity(server: server)
                 await OfflineJournal.shared.replay(server: server, onSessionExpired: onSessionExpired)
                 try Task.checkCancellation()
                 if supported == true {

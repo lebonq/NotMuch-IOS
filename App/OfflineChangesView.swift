@@ -19,14 +19,28 @@ struct OfflineChangesView: View {
         List {
             if let problem = journal.storageProblem { Text(problem).foregroundStyle(Color.nmError).listRowBackground(Color.nmPanel) }
             if let error { Text(error).foregroundStyle(Color.nmError).listRowBackground(Color.nmPanel) }
-            if journal.conflicts.isEmpty && journal.entries.isEmpty {
+            if let mismatch = journal.identityConflict {
+                Section {
+                    Text("These changes were made while this iPhone was paired as \(mismatch.recorded). It is now paired as \(mismatch.current), so nothing has been sent. Keep them to send them as \(mismatch.current), or discard them.")
+                        .font(.footnote).foregroundStyle(Color.nmMuted)
+                    ForEach(journal.entries) { entry in
+                        Text(summaryText(entry)).font(.system(size: 14)).foregroundStyle(Color.nmText).lineLimit(2)
+                    }
+                    Button("Keep and send as \(mismatch.current)") {
+                        journal.adoptForCurrentLogin()
+                        Task { await journal.replay(server: server, force: true) }
+                    }
+                    Button("Discard all", role: .destructive) { journal.discardAll() }
+                } header: { SectionHeader("Made as another login") }
+                .listRowBackground(Color.nmPanel)
+            } else if journal.conflicts.isEmpty && journal.entries.isEmpty {
                 ContentUnavailableView(
                     "Everything is in sync", systemImage: "checkmark.circle",
                     description: Text("Label changes made offline are sent as soon as the server is reachable.")
                 )
                 .listRowBackground(Color.nmBackground)
             }
-            if !journal.conflicts.isEmpty {
+            if journal.identityConflict == nil, !journal.conflicts.isEmpty {
                 Section {
                     Text("The server changed these labels while this iPhone was offline. The more recent change was kept; when the server can’t tell when it changed a label, yours is. Switch to the other version where you prefer it.")
                         .font(.footnote).foregroundStyle(Color.nmMuted)
@@ -35,13 +49,13 @@ struct OfflineChangesView: View {
                 } header: { SectionHeader("Conflicts") }
                 .listRowBackground(Color.nmPanel)
             }
-            if !journal.needsAttention.isEmpty {
+            if journal.identityConflict == nil, !journal.needsAttention.isEmpty {
                 Section {
                     ForEach(journal.needsAttention) { entry in attentionRow(entry) }
                 } header: { SectionHeader("Not applied") }
                 .listRowBackground(Color.nmPanel)
             }
-            if !journal.waiting.isEmpty {
+            if journal.identityConflict == nil, !journal.waiting.isEmpty {
                 Section {
                     ForEach(journal.waiting) { entry in waitingRow(entry) }
                     Button("Send now") { Task { await journal.replay(server: server, force: true) } }

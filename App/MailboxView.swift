@@ -856,6 +856,9 @@ struct MailboxView: View {
         let conflicts = journal.conflicts.count
         let attention = journal.needsAttention.count
         if let problem = journal.storageProblem { return problem }
+        if let mismatch = journal.identityConflict {
+            return "\(journal.entries.count) offline change\(journal.entries.count == 1 ? "" : "s") made as \(mismatch.recorded) are waiting for your review"
+        }
         if conflicts > 0 {
             return conflicts == 1 ? "1 conflict: your iPhone change replaced the server’s" : "\(conflicts) conflicts: your iPhone changes replaced the server’s"
         }
