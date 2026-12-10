@@ -85,6 +85,12 @@ struct FormattedMessageView: View {
         }
     }
 
+    /// The `img-src` list of the page's CSP. Remote images load over HTTPS only: a plain
+    /// `http:` image would be fetched unencrypted and can be swapped on the way.
+    static func imageSources(remoteAllowed: Bool) -> String {
+        remoteAllowed ? "data: https:" : "data:"
+    }
+
     @MainActor private func load() async {
         document = nil
         error = nil
@@ -98,8 +104,9 @@ struct FormattedMessageView: View {
             guard let html = String(data: data, encoding: .utf8) else {
                 throw MailError("The formatted message could not be decoded.")
             }
-            let imageSources = response.value(forHTTPHeaderField: "X-Remote-Images-Client") == "allowed"
-                ? "data: https: http:" : "data:"
+            let imageSources = Self.imageSources(
+                remoteAllowed: response.value(forHTTPHeaderField: "X-Remote-Images-Client") == "allowed"
+            )
             hiddenImages = Int(response.value(forHTTPHeaderField: "X-Remote-Images-Blocked") ?? "") ?? 0
             truncatedImages = Int(response.value(forHTTPHeaderField: "X-Inline-Images-Truncated") ?? "") ?? 0
             // The page never zooms natively (that would grow the page sideways inside the reader column):
