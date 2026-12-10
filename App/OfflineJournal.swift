@@ -130,8 +130,21 @@ final class OfflineJournal: ObservableObject {
     /// changes, which are not conflicts.
     private var ownOperations: [String] = []
 
+    /// The journal file could not be read or written: edits may exist only in memory, or
+    /// an unreadable file was set aside. Shown with the offline changes; nil when fine.
+    @Published private(set) var storageProblem: String?
+
     private var origin: URL?
     private var lastAttempt: Date?
+    /// Where journals are kept; injectable for tests.
+    private let directory: URL
+    /// The file of the bound origin exists but could not be loaded and could not be moved
+    /// aside, so saving would overwrite waiting edits.
+    private var overwriteBlocked = false
+
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "NotMuchJournal")) {
+        self.directory = directory
+    }
 
     private struct Document: Codable {
         var entries: [JournalEntry] = []
@@ -146,13 +159,48 @@ final class OfflineJournal: ObservableObject {
     func bind(origin: URL) {
         guard origin != self.origin else { return }
         self.origin = origin
-        let document = (try? Data(contentsOf: file(origin))).flatMap { try? JSONDecoder().decode(Document.self, from: $0) } ?? Document()
+        let document = load(file(origin))
         entries = document.entries
         conflicts = document.conflicts
         logicalReplay = document.logicalReplay
         labelHistory = document.labelHistory
         lastContact = document.lastContact
         ownOperations = document.ownOperations ?? []
+    }
+
+    /// Reads a journal file. A missing file is an empty journal; an unreadable one is moved
+    /// aside before anything can overwrite it, and the problem is published.
+    private func load(_ url: URL) -> Document {
+        overwriteBlocked = false
+        storageProblem = nil
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            let cocoa = error as NSError
+            let missing = cocoa.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(cocoa.code)
+            if !missing {
+                overwriteBlocked = true
+                storageProblem = "Offline changes could not be read from this iPhone (\(error.localizedDescription)). They are left untouched; new changes are not saved."
+            }
+            return Document()
+        }
+        do {
+            return try JSONDecoder().decode(Document.self, from: data)
+        } catch {
+            let stamp = Int(Date().timeIntervalSince1970 * 1000)
+            let aside = url.deletingLastPathComponent()
+                .appending(path: url.deletingPathExtension().lastPathComponent + ".corrupt-\(stamp).json")
+            do {
+                try FileManager.default.moveItem(at: url, to: aside)
+                storageProblem = "The saved offline changes could not be read and were set aside as \(aside.lastPathComponent). Pending edits from before may be missing."
+            } catch {
+                overwriteBlocked = true
+                storageProblem = "The saved offline changes could not be read and could not be set aside. They are left untouched; new changes are not saved."
+            }
+            return Document()
+        }
     }
 
     /// Server features from `capabilities`.
@@ -347,25 +395,32 @@ final class OfflineJournal: ObservableObject {
         defer { replaying = false }
         var sent = false
         defer { if sent { delivered += 1 } }
+        let bound = origin
         queue: while let index = entries.firstIndex(where: { $0.state == .pending }) {
             let entry = entries[index]
             if entry.attempts == 0, entry.resolved != true {
                 // Read the server's labels first: they are what this change may replace.
                 // Before the first delivery only, so the request never changes once sent.
                 let own = Set(ownOperations).union(entries.map(\.id))
-                if let plan = try? await Self.plan(for: entry, server: server, history: labelHistory == true, own: own),
-                   let position = entries.firstIndex(where: { $0.id == entry.id }) {
+                let planned = try? await Self.plan(for: entry, server: server, history: labelHistory == true, own: own)
+                // The journal may have changed or moved to another server during the await.
+                guard origin == bound else { break queue }
+                if let plan = planned, let position = entries.firstIndex(where: { $0.id == entry.id }) {
                     entries.replaceSubrange(position...position, with: plan.entries)
                     conflicts += plan.kept
                     save()
                     continue queue
                 }
+                if Task.isCancelled { break queue }
+                guard entries.contains(where: { $0.id == entry.id }) else { continue queue }
             }
-            entries[index].attempts += 1
+            guard let start = entries.firstIndex(where: { $0.id == entry.id }) else { continue queue }
+            entries[start].attempts += 1
             save()
             let outcome: Outcome
             do {
                 let result = try await Self.send(entry, server: server)
+                guard origin == bound else { break queue }
                 sent = true
                 let issue = result.issue(expected: entry.ids)
                 if issue == nil {
@@ -377,8 +432,19 @@ final class OfflineJournal: ObservableObject {
                 }
                 outcome = .rejected(issue ?? "The server could not apply the change.", stop: false)
             } catch {
+                guard origin == bound else { break queue }
+                if Self.wasNotSent(error) || Task.isCancelled {
+                    // Nothing reached the server: this try does not count against the budget.
+                    if let position = entries.firstIndex(where: { $0.id == entry.id }), entries[position].attempts > 0 {
+                        entries[position].attempts -= 1
+                        entries[position].error = Task.isCancelled ? entries[position].error : error.localizedDescription
+                        save()
+                    }
+                    break queue
+                }
                 outcome = Self.classify(error)
             }
+            guard origin == bound else { break queue }
             guard let position = entries.firstIndex(where: { $0.id == entry.id }) else { continue queue }
             switch outcome {
             case .expired(let failure):
@@ -425,6 +491,14 @@ final class OfflineJournal: ObservableObject {
             case .retryLater: return "retry"
             }
         }
+    }
+
+    /// The delivery provably never reached the server: cancelled, or failed before a
+    /// connection existed. Such a try is not counted. Errors that can happen after the
+    /// request went out (timeouts, connection lost) are not listed.
+    nonisolated static func wasNotSent(_ error: Error) -> Bool {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return true }
+        return isUnsent(error)
     }
 
     /// Classifies a failed delivery by HTTP status and the server's machine code only.
@@ -586,6 +660,7 @@ final class OfflineJournal: ObservableObject {
     private func save() {
         guard let origin else { return }
         let url = file(origin)
+        guard !overwriteBlocked else { return }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(Document(
@@ -593,8 +668,10 @@ final class OfflineJournal: ObservableObject {
                 labelHistory: labelHistory, lastContact: lastContact, ownOperations: ownOperations
             ))
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            storageProblem = nil
         } catch {
             // Kept in memory; the next save tries again.
+            storageProblem = "Offline changes could not be saved on this iPhone (\(error.localizedDescription)). They are kept until the app closes; free space or unlock the iPhone."
         }
     }
 
@@ -602,6 +679,6 @@ final class OfflineJournal: ObservableObject {
     /// does not touch waiting changes.
     private func file(_ origin: URL) -> URL {
         let name = SHA256.hash(data: Data(origin.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
-        return URL.applicationSupportDirectory.appending(path: "NotMuchJournal").appending(path: name + ".json")
+        return directory.appending(path: name + ".json")
     }
 }

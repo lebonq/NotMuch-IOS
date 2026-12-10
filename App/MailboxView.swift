@@ -855,6 +855,7 @@ struct MailboxView: View {
     private var changesText: String? {
         let conflicts = journal.conflicts.count
         let attention = journal.needsAttention.count
+        if let problem = journal.storageProblem { return problem }
         if conflicts > 0 {
             return conflicts == 1 ? "1 conflict: your iPhone change replaced the server’s" : "\(conflicts) conflicts: your iPhone changes replaced the server’s"
         }
