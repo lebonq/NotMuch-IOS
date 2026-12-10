@@ -90,4 +90,23 @@ final class OfflinePolicyTests: XCTestCase {
         let data = try JSONEncoder().encode(policy)
         XCTAssertEqual(try JSONDecoder().decode(OfflinePolicy.self, from: data), policy)
     }
+
+    func testAConversationLargerThanTheLimitIsSkippedNotStoppedAt() {
+        XCTAssertEqual(OfflineContent.fit(size: 300, used: 0, limit: 100), .skip)
+        XCTAssertEqual(OfflineContent.fit(size: 300, used: 90, limit: 100), .skip)
+        // One that fits the limit but not what is left still ends the download.
+        XCTAssertEqual(OfflineContent.fit(size: 20, used: 90, limit: 100), .stop)
+        XCTAssertEqual(OfflineContent.fit(size: 10, used: 90, limit: 100), .take)
+        XCTAssertEqual(OfflineContent.fit(size: 100, used: 0, limit: 100), .take)
+    }
+
+    func testContentMessageNamesWhatWasLeftOut() {
+        XCTAssertNil(OfflineContent.message(stopped: false, skipped: 0))
+        XCTAssertEqual(
+            OfflineContent.message(stopped: false, skipped: 1),
+            "1 conversation is larger than the storage limit and not saved.")
+        XCTAssertEqual(
+            OfflineContent.message(stopped: true, skipped: 2),
+            "Storage limit reached: the newest mail that fits is kept. 2 conversations are larger than the storage limit and not saved.")
+    }
 }
