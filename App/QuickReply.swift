@@ -175,18 +175,38 @@ struct QuickReplyBar: View {
             held = draft
             text = ""
             focused = false
-            let checked = try await server.preflight(draft)
-            let assessment = PreflightAssessment.assess(checked.questions)
-            if case .clear = assessment {
-                try await send(draft, checked)
-            } else {
-                check = SendCheck(assessment: assessment, preflight: checked)
+            do {
+                let checked = try await server.preflight(draft)
+                let assessment = PreflightAssessment.assess(checked.questions)
+                if case .clear = assessment {
+                    try await send(draft, checked)
+                } else {
+                    check = SendCheck(assessment: assessment, preflight: checked)
+                }
+            } catch {
+                throw Self.afterDraftSaved(error)
             }
         }
     }
 
+    /// The field is already empty when a check or the send fails, so say where the text is.
+    /// A delivery that could not be confirmed is left as the server-side review text says:
+    /// it may have been sent.
+    static func afterDraftSaved(_ error: Error) -> Error {
+        guard let failure = error as? MailError else {
+            return MailError("Not sent. Your reply is saved as a draft. \(error.localizedDescription)")
+        }
+        if failure.expired || failure.code == "delivery_unconfirmed" { return failure }
+        return MailError(
+            "Not sent. Your reply is saved as a draft. \(failure.message)",
+            status: failure.status, code: failure.code
+        )
+    }
+
     @MainActor private func deliver(_ draft: Draft, _ preflight: Preflight) async {
-        await run { try await send(draft, preflight) }
+        await run {
+            do { try await send(draft, preflight) } catch { throw Self.afterDraftSaved(error) }
+        }
     }
 
     @MainActor private func send(_ draft: Draft, _ preflight: Preflight) async throws {

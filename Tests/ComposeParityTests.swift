@@ -139,4 +139,17 @@ final class ComposeParityTests: XCTestCase {
         XCTAssertEqual(merged.saved.version, 2)
         XCTAssertNotEqual(merged.draft.fields, merged.saved)
     }
+
+    func testQuickReplyFailureAfterTheFieldEmptiedSaysWhereTheTextIs() {
+        let refused = QuickReplyBar.afterDraftSaved(MailError("Recipient missing", status: 422)) as? MailError
+        XCTAssertEqual(refused?.message, "Not sent. Your reply is saved as a draft. Recipient missing")
+        XCTAssertEqual(refused?.status, 422)
+        let offline = QuickReplyBar.afterDraftSaved(URLError(.notConnectedToInternet))
+        XCTAssertTrue(offline.localizedDescription.hasPrefix("Not sent. Your reply is saved as a draft."))
+        // Possibly delivered, or an expired session: reported as they are.
+        let unconfirmed = MailError("may already have happened", code: "delivery_unconfirmed")
+        XCTAssertEqual((QuickReplyBar.afterDraftSaved(unconfirmed) as? MailError)?.message, unconfirmed.message)
+        let expired = MailError("expired", expired: true, status: 401)
+        XCTAssertEqual((QuickReplyBar.afterDraftSaved(expired) as? MailError)?.expired, true)
+    }
 }
