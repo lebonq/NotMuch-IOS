@@ -107,6 +107,26 @@ struct JournalPlan: Equatable {
     var kept: [JournalConflict]
 }
 
+/// What the journal needs from the server. `MailServer` is the real one; tests supply
+/// their own so `OfflineJournal.replay` can be driven without a network.
+protocol JournalTransport: Sendable {
+    var origin: URL { get }
+    /// Sends one change (with its fixed operation ID) and returns the server's answer.
+    func deliver(_ entry: JournalEntry) async throws -> MutationResult
+    /// Checks a change against the server's current labels before its first delivery.
+    func plan(for entry: JournalEntry, history: Bool, own: Set<String>) async throws -> JournalPlan
+}
+
+extension MailServer: JournalTransport {
+    func deliver(_ entry: JournalEntry) async throws -> MutationResult {
+        try await OfflineJournal.send(entry, server: self)
+    }
+
+    func plan(for entry: JournalEntry, history: Bool, own: Set<String>) async throws -> JournalPlan {
+        try await OfflineJournal.plan(for: entry, server: self, history: history, own: own)
+    }
+}
+
 /// Changes made offline, kept on this iPhone per server origin (user data, not cache)
 /// and replayed in order once the server answers.
 @MainActor
@@ -386,7 +406,7 @@ final class OfflineJournal: ObservableObject {
 
     /// Sends waiting changes in order. Stops at the first answer that leaves the outcome
     /// open (no connection, server busy), keeping the entry with the same operation ID.
-    func replay(server: MailServer, onSessionExpired: ((MailError) -> Void)? = nil, force: Bool = false) async {
+    func replay(server: some JournalTransport, onSessionExpired: ((MailError) -> Void)? = nil, force: Bool = false) async {
         guard !replaying, logicalReplay == true, server.origin == origin, !waiting.isEmpty else { return }
         // Automatic triggers come in bursts (network, foreground, new mail): space them out.
         if !force, let lastAttempt, Date().timeIntervalSince(lastAttempt) < 5 { return }
@@ -402,7 +422,7 @@ final class OfflineJournal: ObservableObject {
                 // Read the server's labels first: they are what this change may replace.
                 // Before the first delivery only, so the request never changes once sent.
                 let own = Set(ownOperations).union(entries.map(\.id))
-                let planned = try? await Self.plan(for: entry, server: server, history: labelHistory == true, own: own)
+                let planned = try? await server.plan(for: entry, history: labelHistory == true, own: own)
                 // The journal may have changed or moved to another server during the await.
                 guard origin == bound else { break queue }
                 if let plan = planned, let position = entries.firstIndex(where: { $0.id == entry.id }) {
@@ -419,7 +439,7 @@ final class OfflineJournal: ObservableObject {
             save()
             let outcome: Outcome
             do {
-                let result = try await Self.send(entry, server: server)
+                let result = try await server.deliver(entry)
                 guard origin == bound else { break queue }
                 sent = true
                 let issue = result.issue(expected: entry.ids)
@@ -522,7 +542,7 @@ final class OfflineJournal: ObservableObject {
         }
     }
 
-    nonisolated private static func send(_ entry: JournalEntry, server: MailServer) async throws -> MutationResult {
+    nonisolated static func send(_ entry: JournalEntry, server: MailServer) async throws -> MutationResult {
         var body: [String: Any] = ["ids": entry.ids, "logical_replay": true]
         if let store = entry.store { body["store_uuid"] = store }
         if !entry.isAction {
