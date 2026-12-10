@@ -241,4 +241,190 @@ final class OfflineJournalTests: XCTestCase {
         journal.setFeatures(["logical_replay", "label_history"])
         XCTAssertNil(journal.storageProblem)
     }
+
+    // MARK: Replay (against a stub transport)
+
+    /// A server the journal can talk to without a network. Calls are recorded; what a
+    /// delivery does is set per test and runs on the main actor, where the journal lives.
+    private final class StubTransport: JournalTransport, @unchecked Sendable {
+        let origin: URL
+        var loginName = "alice"
+        var loginFails = false
+        var onDeliver: @MainActor (JournalEntry) async throws -> Void = { _ in }
+        private let lock = NSLock()
+        private var ids: [String] = []
+
+        init(origin: URL) { self.origin = origin }
+
+        var delivered: [String] { lock.withLock { ids } }
+
+        func login() async throws -> String {
+            if loginFails { throw URLError(.notConnectedToInternet) }
+            return loginName
+        }
+
+        func plan(for entry: JournalEntry, history: Bool, own: Set<String>) async throws -> JournalPlan {
+            var checked = entry
+            checked.resolved = true
+            return JournalPlan(entries: [checked], kept: [])
+        }
+
+        func deliver(_ entry: JournalEntry) async throws -> MutationResult {
+            lock.withLock { ids.append(entry.id) }
+            try await onDeliver(entry)
+            let updates = entry.ids.map { #"{"id":"\#($0)","errors":[]}"# }.joined(separator: ",")
+            return try MailServer.decode(MutationResult.self, from: Data(#"{"updates":[\#(updates)]}"#.utf8))
+        }
+    }
+
+    @MainActor private func journalWithEdits(_ names: [String], directory: URL? = nil) throws -> OfflineJournal {
+        let journal = OfflineJournal(directory: directory ?? temporaryDirectory())
+        journal.bind(origin: origin)
+        journal.setFeatures(["logical_replay"])
+        for name in names {
+            try journal.record(path: ["tags"], ids: [name], add: ["a"], summaries: [], label: "Labels")
+        }
+        return journal
+    }
+
+    @MainActor func testReplaySendsInOrderAndClearsDeliveredEntries() async throws {
+        let journal = try journalWithEdits(["m1", "m2"])
+        let ids = journal.entries.map(\.id)
+        let stub = StubTransport(origin: origin)
+        await journal.replay(server: stub, force: true)
+        XCTAssertEqual(stub.delivered, ids)
+        XCTAssertTrue(journal.entries.isEmpty)
+        XCTAssertEqual(journal.delivered, 1)
+    }
+
+    @MainActor func testCancelledDeliveryIsNotCountedAndKeepsTheEntry() async throws {
+        let journal = try journalWithEdits(["m1", "m2"])
+        let stub = StubTransport(origin: origin)
+        stub.onDeliver = { _ in throw CancellationError() }
+        await journal.replay(server: stub, force: true)
+        XCTAssertEqual(stub.delivered.count, 1, "replay stops at the first open outcome")
+        XCTAssertEqual(journal.entries.map(\.state), [.pending, .pending])
+        XCTAssertEqual(journal.entries.map(\.attempts), [0, 0])
+    }
+
+    @MainActor func testUnsentErrorIsNotCountedButTimeoutIs() async throws {
+        let journal = try journalWithEdits(["m1"])
+        let stub = StubTransport(origin: origin)
+        stub.onDeliver = { _ in throw URLError(.notConnectedToInternet) }
+        await journal.replay(server: stub, force: true)
+        XCTAssertEqual(journal.entries.first?.attempts, 0)
+
+        stub.onDeliver = { _ in throw URLError(.timedOut) }
+        await journal.replay(server: stub, force: true)
+        XCTAssertEqual(journal.entries.first?.attempts, 1, "the request may have been applied")
+        XCTAssertEqual(journal.entries.first?.state, .pending)
+    }
+
+    @MainActor func testEntryDiscardedWhileItsDeliveryIsInFlight() async throws {
+        let journal = try journalWithEdits(["m1", "m2", "m3"])
+        let ids = journal.entries.map(\.id)
+        let stub = StubTransport(origin: origin)
+        stub.onDeliver = { entry in
+            // While the first is on the wire the user drops the first (already sent) and
+            // the last (never sent).
+            if entry.id == ids[0] {
+                journal.discard(journal.entries[2])
+                journal.discard(journal.entries[0])
+            }
+        }
+        await journal.replay(server: stub, force: true)
+        XCTAssertEqual(stub.delivered, [ids[0], ids[1]], "the discarded, unsent entry is never sent")
+        XCTAssertTrue(journal.entries.isEmpty)
+    }
+
+    @MainActor func testRebindingToAnotherServerMidReplayLeavesBothJournalsAlone() async throws {
+        let directory = temporaryDirectory()
+        let journal = try journalWithEdits(["m1", "m2"], directory: directory)
+        let ids = journal.entries.map(\.id)
+        let other = URL(string: "https://other.example.test")!
+        let stub = StubTransport(origin: origin)
+        stub.onDeliver = { _ in journal.bind(origin: other) }
+        await journal.replay(server: stub, force: true)
+        XCTAssertEqual(stub.delivered, [ids[0]], "nothing more is sent to the old server")
+        XCTAssertTrue(journal.entries.isEmpty, "the other server's journal is untouched")
+
+        journal.bind(origin: origin)
+        // The first was on the wire when the journal moved: kept, counted as tried.
+        XCTAssertEqual(journal.entries.map(\.id), ids)
+        XCTAssertEqual(journal.entries.map(\.attempts), [1, 0])
+        XCTAssertEqual(journal.entries.map(\.state), [.pending, .pending])
+    }
+
+    // MARK: Login
+
+    @MainActor func testFirstContactRecordsTheLoginAndItSurvivesReload() async throws {
+        let directory = temporaryDirectory()
+        let journal = try journalWithEdits([], directory: directory)
+        let stub = StubTransport(origin: origin)
+        let safe = try await journal.verifyIdentity(server: stub)
+        XCTAssertTrue(safe)
+        XCTAssertEqual(journal.recordedLogin, "alice")
+
+        let reloaded = OfflineJournal(directory: directory)
+        reloaded.bind(origin: origin)
+        XCTAssertEqual(reloaded.recordedLogin, "alice")
+    }
+
+    @MainActor func testEditsOfAnotherLoginAreHeldNotReplayedNotShownAndNotLost() async throws {
+        let journal = try journalWithEdits(["m1"])
+        let stub = StubTransport(origin: origin)
+        _ = try await journal.verifyIdentity(server: stub)  // recorded as alice
+
+        stub.loginName = "bob"
+        let summary = MailSummary(
+            id: "m1", threadId: "t", subject: "s", sender: "x@y", senderName: "X",
+            date: nil, tags: [], snippet: nil
+        )
+        XCTAssertEqual(journal.overlay(summary).tags, ["a"], "alice's edit shows for alice")
+        await journal.replay(server: stub, force: true)
+        XCTAssertTrue(stub.delivered.isEmpty)
+        XCTAssertEqual(journal.identityConflict, .init(recorded: "alice", current: "bob"))
+        XCTAssertEqual(journal.entries.count, 1)
+        XCTAssertEqual(journal.overlay(summary).tags, [], "not shown on bob's mailbox")
+        XCTAssertThrowsError(try journal.record(path: ["tags"], ids: ["m2"], add: ["b"], summaries: [], label: "Labels"))
+
+        // Keeping them hands them to the paired login and sends them.
+        journal.adoptForCurrentLogin()
+        XCTAssertNil(journal.identityConflict)
+        await journal.replay(server: stub, force: true)
+        XCTAssertEqual(stub.delivered.count, 1)
+        XCTAssertEqual(journal.recordedLogin, "bob")
+    }
+
+    @MainActor func testDiscardingAllEditsOfAnotherLoginSettlesTheConflict() async throws {
+        let journal = try journalWithEdits(["m1"])
+        let stub = StubTransport(origin: origin)
+        _ = try await journal.verifyIdentity(server: stub)
+        stub.loginName = "bob"
+        await journal.replay(server: stub, force: true)
+        XCTAssertNotNil(journal.identityConflict)
+        journal.discardAll()
+        XCTAssertNil(journal.identityConflict)
+        XCTAssertEqual(journal.recordedLogin, "bob")
+    }
+
+    @MainActor func testNothingIsSentWhileTheLoginCannotBeChecked() async throws {
+        let journal = try journalWithEdits(["m1"])
+        let stub = StubTransport(origin: origin)
+        stub.loginFails = true
+        await journal.replay(server: stub, force: true)
+        XCTAssertTrue(stub.delivered.isEmpty)
+        XCTAssertEqual(journal.entries.count, 1)
+    }
+
+    @MainActor func testAnotherLoginWithNothingWaitingIsSimplyAdopted() async throws {
+        let journal = try journalWithEdits([])
+        let stub = StubTransport(origin: origin)
+        _ = try await journal.verifyIdentity(server: stub)
+        stub.loginName = "bob"
+        let safe = try await journal.verifyIdentity(server: stub)
+        XCTAssertTrue(safe)
+        XCTAssertEqual(journal.recordedLogin, "bob")
+        XCTAssertNil(journal.identityConflict)
+    }
 }
