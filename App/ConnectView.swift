@@ -275,7 +275,14 @@ struct ConnectView: View {
             let normalizedCode = try MailServer.pairingCode(code)
             let result = try await MailServer.pair(origin: origin, code: normalizedCode)
             code = ""
-            try SessionStore.save(result)
+            do {
+                try SessionStore.save(result)
+            } catch {
+                // The single-use code is spent; do not leave the new session orphaned on the server.
+                _ = try? await result.request(["session"], method: "DELETE")
+                self.error = "The pairing code was used, but this iPhone could not save the session (\(error.localizedDescription)). Generate a new pairing code and try again."
+                return
+            }
             paired = result
         } catch {
             self.error = error.localizedDescription

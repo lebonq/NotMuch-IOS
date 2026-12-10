@@ -111,4 +111,32 @@ final class ComposeParityTests: XCTestCase {
         XCTAssertEqual(QuickReplyRules.caption(name: "Camille", address: "c@x.y", replyAll: false), "Reply to Camille")
         XCTAssertEqual(QuickReplyRules.caption(name: " ", address: "c@x.y", replyAll: false), "Reply to c@x.y")
     }
+
+    private func draft(version: Int, body: String) throws -> Draft {
+        try MailServer.decode(Draft.self, from: Data("""
+        {"id":"d","version":\(version),"account":null,"to":"a@x.y","cc":"","bcc":"","subject":"S","body":"\(body)",
+         "body_format":"markdown","attachments":[],"status":"draft","error":null}
+        """.utf8))
+    }
+
+    func testSaveMergeAppliesResponseWhenNothingChanged() throws {
+        let sent = try draft(version: 1, body: "one").fields
+        let response = try draft(version: 2, body: "one")
+        let merged = DraftSaveMerge.apply(sent: sent, current: sent, response: response)
+        XCTAssertEqual(merged.draft.fields, response.fields)
+        XCTAssertEqual(merged.saved, response.fields)
+    }
+
+    func testSaveMergeKeepsTextTypedDuringTheSave() throws {
+        let sent = try draft(version: 1, body: "one").fields
+        var current = sent
+        current.body = "one two"
+        let response = try draft(version: 2, body: "one")
+        let merged = DraftSaveMerge.apply(sent: sent, current: current, response: response)
+        XCTAssertEqual(merged.draft.fields.body, "one two")
+        XCTAssertEqual(merged.draft.fields.version, 2)
+        XCTAssertEqual(merged.saved.body, "one")
+        XCTAssertEqual(merged.saved.version, 2)
+        XCTAssertNotEqual(merged.draft.fields, merged.saved)
+    }
 }

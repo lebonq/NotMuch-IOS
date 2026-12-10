@@ -708,7 +708,7 @@ struct SearchView: View {
         guard var paged = results, paged.hasMore, !loading else { return }
         let mine = generation
         loading = true
-        defer { loading = false }
+        defer { if generation == mine { loading = false } }
         var scope = SearchScope()
         scope.query = searchedQuery
         let size = min(50, capabilities?.limits.searchPageSize ?? 50)

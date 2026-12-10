@@ -49,6 +49,9 @@ enum NotificationContract {
     static let maxAlerts = 8
 
     static func alerts(for page: ArrivalPage) -> [MailAlert] {
+        // Disabled or quiet hours: stay silent. The caller still advances the cursor so this
+        // mail is not announced later.
+        guard page.enabled, !page.quiet else { return [] }
         var alerts: [MailAlert] = []
         var summarized = page.omitted
         for arrival in page.arrivals {
@@ -75,6 +78,16 @@ enum NotificationContract {
                 identifier: "mail-summary-\(page.cursor)",
                 title: "New mail",
                 body: summarized == 1 ? "One more new message" : "\(summarized) more new messages",
+                threadId: nil, messageId: nil
+            ), at: 0)
+        }
+        if page.gap {
+            alerts.insert(MailAlert(
+                identifier: "mail-gap-\(page.cursor)",
+                title: "New mail",
+                body: page.hideContent
+                    ? "Some new mail may not have been announced"
+                    : "Some new mail may not have been announced. Open the app to check your inbox.",
                 threadId: nil, messageId: nil
             ), at: 0)
         }

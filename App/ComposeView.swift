@@ -24,6 +24,7 @@ struct ComposeView: View {
     let onSessionExpired: (MailError) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @FocusState private var activeRecipient: Recipient?
     @State private var contacts: ContactBook?
     @State private var contactError: String?
@@ -223,6 +224,10 @@ struct ComposeView: View {
                     guard !Task.isCancelled else { return }
                     await autosave()
                 }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .background else { return }
+                Task { await saveInBackground() }
             }
             .onChange(of: tab) { _, newValue in
                 if newValue == .preview { Task { await loadPreview() } } else { preview = nil; previewError = nil }
@@ -771,6 +776,17 @@ struct ComposeView: View {
         await perform { _ = try await save() }
     }
 
+    /// Saves a dirty draft as the app leaves the foreground, asking iOS for time to finish.
+    @MainActor private func saveInBackground() async {
+        var identifier = UIBackgroundTaskIdentifier.invalid
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "save-draft") {
+            UIApplication.shared.endBackgroundTask(identifier)
+            identifier = .invalid
+        }
+        await autosave()
+        if identifier != .invalid { UIApplication.shared.endBackgroundTask(identifier) }
+    }
+
     @MainActor private func loadPreview() async {
         previewLoading = true
         previewError = nil
@@ -808,7 +824,18 @@ struct ComposeView: View {
     @MainActor private func save() async throws -> Draft? {
         guard let draft else { return nil }
         if draft.fields != savedFields {
-            setDraft(try await server.saveDraft(draft))
+            let sent = draft.fields
+            let response = try await server.saveDraft(draft)
+            if let now = self.draft?.fields, now != sent {
+                // Typed during the round trip: keep it, and leave the draft dirty for the next save.
+                let merged = DraftSaveMerge.apply(sent: sent, current: now, response: response)
+                self.draft = merged.draft
+                savedFields = merged.saved
+                savedAt = Date()
+                notice = response.error
+            } else {
+                setDraft(response)
+            }
             if notice == nil { notice = "Draft saved." }
         }
         return self.draft
