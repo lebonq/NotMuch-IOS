@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
@@ -25,6 +26,20 @@ enum PairingFormat {
         let seconds = Int(expiry.timeIntervalSince(now).rounded(.up))
         if seconds <= 0 { return "Expired" }
         return "Expires in \(seconds / 60):" + String(format: "%02d", seconds % 60)
+    }
+
+    /// Copies the code for this iPhone only (no Universal Clipboard to other devices), and
+    /// removes it from the pasteboard when the code expires.
+    static func copy(_ grant: PairingGrant, now: Date = Date()) {
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: grant.code]],
+            options: pasteboardOptions(expiry: grant.expires, now: now)
+        )
+    }
+
+    static func pasteboardOptions(expiry: Date?, now: Date = Date()) -> [UIPasteboard.OptionsKey: Any] {
+        // The server's codes last ten minutes: assume that if the time can't be read.
+        [.localOnly: true, .expirationDate: expiry ?? now.addingTimeInterval(600)]
     }
 
     static func isExpired(_ expiry: Date, now: Date = Date()) -> Bool { expiry.timeIntervalSince(now) <= 0 }
@@ -68,7 +83,7 @@ struct PairDeviceView: View {
                         }
                         countdown(grant)
                         Button {
-                            UIPasteboard.general.string = grant.code
+                            PairingFormat.copy(grant)
                             copied = true
                         } label: {
                             Label(copied ? "Copied" : "Copy code", systemImage: "doc.on.doc").frame(minHeight: 44)

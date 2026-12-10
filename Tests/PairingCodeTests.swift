@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import XCTest
 @testable import NotMuchRustIOS
 
@@ -24,5 +25,16 @@ final class PairingCodeTests: XCTestCase {
         XCTAssertEqual(PairingCode.display("k7m"), "K7M")
         XCTAssertEqual(PairingCode.display("k7mp4"), "K7MP-4")
         XCTAssertEqual(PairingCode.display("K7MP-4QXD99"), "K7MP-4QXD")
+    }
+
+    func testCopiedCodeStaysOnThisIPhoneAndExpiresWithTheGrant() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let expiry = now.addingTimeInterval(240)
+        let options = PairingFormat.pasteboardOptions(expiry: expiry, now: now)
+        XCTAssertEqual(options[.localOnly] as? Bool, true)
+        XCTAssertEqual(options[.expirationDate] as? Date, expiry)
+        XCTAssertEqual(
+            PairingFormat.pasteboardOptions(expiry: nil, now: now)[.expirationDate] as? Date,
+            now.addingTimeInterval(600))
     }
 }
