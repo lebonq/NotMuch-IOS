@@ -415,6 +415,8 @@ struct MailError: LocalizedError {
     var errorDescription: String? { message }
 
     var isConflict: Bool { status == 409 }
+    /// The resource changed since it was read: a conflict (409) or a failed `If-Match` (412).
+    var isStale: Bool { status == 409 || status == 412 }
     var selectionChanged: Bool { isConflict && code == "mail_selection_changed" }
 
     /// Reads the API error document `{error, code?, current?}`.

@@ -515,8 +515,8 @@ private struct AccountCreateView: View {
             dismiss()
         } catch let failure as MailError {
             if failure.expired { onSessionExpired(failure); return }
-            if failure.isConflict { await reload() }
-            error = failure.isConflict
+            if failure.isStale { await reload() }
+            error = failure.isStale
                 ? failure.localizedDescription + " The account list was refreshed; review it and try again."
                 : failure.localizedDescription
         } catch {
@@ -660,14 +660,30 @@ private struct AccountDetailView: View {
                 path(), method: "PUT", body: MailServer.json(body.body()),
                 headers: ["If-Match": version, "Idempotency-Key": newOperationKey()]
             )
+        } catch {
+            await handleWrite(error)
+            return
+        }
+        // Saved. Reading it back may fail, but that never makes the save a failure.
+        var readBack: MailError?
+        do {
             let (fresh, tag) = try await fetch()
             account = fresh
             self.version = tag
             draft = AccountDraft(fresh)
             conflict = nil
-            await reload()
-            await onChange()
-        } catch { await handleWrite(error) }
+        } catch {
+            let failure = (error as? MailError) ?? MailError(error.localizedDescription)
+            if failure.expired { onSessionExpired(failure); return }
+            // The old version tag no longer matches the server: no more edits until reopened.
+            self.version = nil
+            readBack = failure
+        }
+        await reload()
+        await onChange()
+        if let readBack {
+            error = "Changes saved, but the account could not be read back (\(readBack.message)). Reopen it before editing again."
+        }
     }
 
     @MainActor private func remove() async {
@@ -686,13 +702,13 @@ private struct AccountDetailView: View {
         } catch { await handleWrite(error) }
     }
 
-    /// A 409 means the account changed elsewhere: fetch the authoritative state and let the
+    /// A 409 or 412 means the account changed elsewhere: fetch the authoritative state and let the
     /// user choose between it and their edits. Other failures (including 422) show the server text.
     @MainActor private func handleWrite(_ failure: Error) async {
         guard let failure = failure as? MailError else { error = failure.localizedDescription; return }
         if failure.expired { onSessionExpired(failure); return }
         error = failure.localizedDescription
-        if failure.isConflict {
+        if failure.isStale {
             do {
                 let (fresh, tag) = try await fetch()
                 version = tag
