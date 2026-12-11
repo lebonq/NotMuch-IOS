@@ -82,7 +82,7 @@ struct AccountStatisticsReport: Decodable, Equatable {
 }
 
 /// Request body shared by create (`POST /accounts`) and update (`PUT /accounts/{account}`).
-/// Mirrors the PWA allowlist: profile IDs and safe fields only, never credentials or paths.
+/// Mirrors the server allowlist: profile IDs and safe fields only, never credentials or paths.
 struct AccountWriteBody: Encodable, Equatable {
     let name: String
     let folder: String?

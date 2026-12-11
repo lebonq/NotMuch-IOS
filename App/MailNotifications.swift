@@ -37,7 +37,7 @@ struct MailAlert: Equatable {
 /// Pure mapping from arrival pages to notifications, one per new message.
 enum NotificationContract {
     /// Device-local switches; the policy (scope, muted accounts, quiet hours,
-    /// content privacy) is the server's, shared with the desktop and the PWA.
+    /// content privacy) is the server's, shared with the desktop.
     static let enabledKey = "mail-notifications"
     static let soundKey = "mail-notification-sound"
     static let cursorKey = "mail-arrival-cursor"

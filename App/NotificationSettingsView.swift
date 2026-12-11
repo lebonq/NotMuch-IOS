@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-/// Server-wide notification policy, shared with the desktop and the PWA
+/// Server-wide notification policy, shared with the desktop
 /// (`GET/PUT /preferences`, `notifications` and `hide_notification_content`).
 /// Local sample shown under "Content". Fake data only; nothing is sent or read from the mailbox.
 enum NotificationSample {
@@ -204,7 +204,7 @@ struct NotificationSettingsView: View {
         } header: {
             SectionHeader("Your server")
         } footer: {
-            Text("Applies to the desktop, the PWA and this iPhone.")
+            Text("Applies to the desktop and this iPhone.")
                 .font(.caption).foregroundStyle(Color.nmMuted)
         }
         .listRowBackground(Color.nmPanel)

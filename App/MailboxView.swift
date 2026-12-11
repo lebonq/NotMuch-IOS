@@ -12,7 +12,7 @@ struct MailboxView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var notificationRouter = NotificationRouter.shared
     @State private var scope = SearchScope()
-    /// The query being edited; it shows the active query, as the PWA search box does.
+    /// The query being edited; it shows the active query.
     @State private var searchText = ""
     /// Quick scope under the search field. `scope.query` is the refined query while one is on;
     /// `chipBase` remembers the query it refines.
@@ -594,8 +594,8 @@ struct MailboxView: View {
         }
     }
 
-    /// First row of the list: visible at the top of the mailbox, scrolled away with the mail,
-    /// like the PWA's search box. iOS's `.searchable` is either hidden at first or always pinned.
+    /// First row of the list: visible at the top of the mailbox, scrolled away with the mail.
+    /// iOS's `.searchable` is either hidden at first or always pinned.
     private var searchField: some View {
         HStack {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)

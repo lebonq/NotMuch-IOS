@@ -49,7 +49,7 @@ confirming that you checked Sent.
 Open **Settings → Notifications** and turn on **New-mail notifications**. Each
 new message gets its own notification with its sender and subject; tap it to
 open the conversation. Existing mail stays silent. The server decides which
-mail counts, with the same settings as the desktop and the PWA: all mail, the
+mail counts, with the same settings as the desktop client: all mail, the
 inbox or chosen smart folders, muted accounts, quiet hours, and whether the
 sender and subject are shown. An administrator can change them on this screen.
 The server needs `[notifications] enabled = true`; it needs no VAPID key.
@@ -71,37 +71,3 @@ Apple Account, refresh the signing before the seven-day expiry.
 For Linux setup, see [SideStore's prerequisites](https://docs.sidestore.io/docs/installation/prerequisites.html).
 On a Mac with full Xcode and XcodeGen, run `bash scripts/build-ipa.sh` to
 produce the same IPA in `dist/`.
-
-## Comparing screens with the PWA
-
-Pushes to `feat/` branches and pull requests run the iPhone unit tests. To also
-capture screens, manually run **Test iPhone app**. The workflow reuses the unit
-test build for screenshots and publishes the `iphone-screenshots` artifact after
-capture. It renders each screen in light and dark from the disposable data in
-`UITests/Fixtures/mail.json`.
-
-```sh
-gh workflow run test-ios.yml --ref <branch>                      # all screens
-gh workflow run test-ios.yml --ref <branch> -f screens=features   # recently added views
-gh workflow run test-ios.yml --ref <branch> -f screens=keyboard   # typed-input states
-gh workflow run test-ios.yml --ref <branch> -f screens=search     # Search only
-```
-
-The features set covers saved searches, Search results, suggestions (`tag:`, `from:`,
-`to:`, a typed prefix, a label after another term), Save as folder, empty, error and
-offline searches, expanded reader recipients, plain-text reading, a reply, the send and
-discard confirmations, the Insert menu, move confirmation, notification settings,
-offline changes, and editors for accounts, contacts, groups, labels and smart folders.
-The keyboard set types into Search, Compose recipients, and label filters or creation
-fields. It waits for the relevant suggestions or action with the software keyboard open.
-Empty, error and offline searches change the fixture in the test (`"status"` and
-`"unreachable": true` are fixture-only route keys).
-
-To capture the PWA with the same data and pair the two sets
-side by side, run:
-
-```sh
-bash scripts/compare-screens.sh /path/to/NotMuchRustGui /path/to/iphone-screenshots out/
-```
-
-This needs Node with the PWA's `web/` dependencies installed, and Python with Pillow.
