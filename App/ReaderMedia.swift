@@ -109,17 +109,7 @@ struct FormattedMessageView: View {
             )
             hiddenImages = Int(response.value(forHTTPHeaderField: "X-Remote-Images-Blocked") ?? "") ?? 0
             truncatedImages = Int(response.value(forHTTPHeaderField: "X-Inline-Images-Truncated") ?? "") ?? 0
-            // The page never zooms natively (that would grow the page sideways inside the reader column):
-            // the web view's own pinch gesture drives `__notmuchUserZoom`, which the fit script combines
-            // with its scale-to-fit factor.
-            let viewport = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
-            document = """
-            <!doctype html><meta name="viewport" content="\(viewport)">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(imageSources); style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-            <meta name="referrer" content="no-referrer">
-            <style>html,body{touch-action:auto!important}body{margin:0;padding:0 14px;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>
-            \(html)
-            """
+            document = MailLayout.document(html: html, imageSources: imageSources)
         } catch {
             guard !Task.isCancelled else { return }
             if let failure = error as? MailError, failure.expired { onSessionExpired(failure) }
@@ -140,46 +130,76 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-private struct IsolatedMailWebView: UIViewRepresentable {
-    static let handlerName = "mailLayout"
-    /// Runs in the app's own content world, so it still executes while page scripts are disabled.
-    /// A document wider than the view (newsletter tables) is zoomed down to fit with no side padding
-    /// so its own backgrounds reach the edges; other mails always keep a 14 px text margin.
+enum MailLayout {
+    static func document(html: String, imageSources: String) -> String {
+        // The page never zooms natively (that would grow the page sideways inside the reader column):
+        // the web view's own pinch gesture drives `__notmuchUserZoom`, which the fit script combines
+        // with its scale-to-fit factor.
+        let viewport = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+        return """
+        <!doctype html><meta name="viewport" content="\(viewport)">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(imageSources); style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+        <meta name="referrer" content="no-referrer">
+        <style>html,body{touch-action:auto!important}body{box-sizing:border-box!important;min-width:0!important;margin:0;padding:0 14px;overflow-wrap:anywhere}img{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>
+        \(html)
+        """
+    }
+
+    /// Measure at the real column width, before applying the user's pinch.
+    /// Restore the sender's styles before measuring again after rotation.
     static let fitScript = """
     (function () {
-      var viewWidth = 0, userZoom = 1;
-      function applyZoom(factor) {
-        var z = factor * userZoom;
-        if (Math.abs(z - 1) > 0.001) { document.documentElement.style.setProperty('zoom', String(z)); }
+      const root = document.documentElement, body = document.body;
+      if (!body) return;
+      let viewWidth = 0, userZoom = 1, fitZoom = 1, pending = false;
+      const originals = new Map();
+      function zoom() {
+        root.style.setProperty('zoom', String(fitZoom * userZoom), 'important');
       }
       function fit() {
-        var root = document.documentElement, body = document.body;
-        if (!root || !body) { return; }
-        root.style.removeProperty('zoom');
-        body.style.setProperty('padding', '0', 'important');
+        pending = false;
+        const available = viewWidth || window.innerWidth;
+        if (!available) return;
+        originals.forEach((css, el) => { el.style.cssText = css; });
+        originals.clear();
+        root.style.setProperty('zoom', '1', 'important');
         body.style.setProperty('margin', '0', 'important');
-        var available = viewWidth || window.innerWidth, needed = root.scrollWidth;
-        if (needed > available * 1.04) {
-          applyZoom(available / needed);
-        } else {
-          // Text mail: the margin wins over the mail's own body styles, and a few stray
-          // pixels of overflow are zoomed away instead of dropping the margin.
-          body.style.setProperty('padding', '0 14px', 'important');
-          needed = root.scrollWidth;
-          applyZoom(needed > available + 1 ? available / needed : 1);
+        body.style.setProperty('padding', '0 14px', 'important');
+        body.style.setProperty('width', available + 'px', 'important');
+        if (root.scrollWidth > available + 1) {
+          body.style.setProperty('padding', '0', 'important');
+          // Batch geometry reads. Leave rows, cells, small icons and hidden
+          // alternatives alone. A table may still need its intrinsic width.
+          const wide = Array.from(body.querySelectorAll('table,div,section,article,main,img'))
+            .filter(el => el.getBoundingClientRect().width > available + 1);
+          for (const el of wide) {
+            originals.set(el, el.style.cssText);
+            el.style.setProperty('box-sizing', 'border-box', 'important');
+            el.style.setProperty('min-width', '0', 'important');
+            el.style.setProperty('width', '100%', 'important');
+            if (el.tagName === 'IMG') el.style.setProperty('height', 'auto', 'important');
+          }
         }
+        const needed = Math.max(body.scrollWidth, root.scrollWidth);
+        fitZoom = needed > available + 1 ? available / needed : 1;
+        zoom();
         window.webkit.messageHandlers.mailLayout.postMessage(needed);
       }
-      // The app passes the web view's real width: WebKit may widen the layout viewport
-      // to overflowing content, which would make innerWidth match the content.
+      function schedule() {
+        if (!pending) { pending = true; requestAnimationFrame(fit); }
+      }
       window.__notmuchFit = function (width) { viewWidth = width; fit(); };
-      window.__notmuchUserZoom = function (zoom) { userZoom = zoom; fit(); };
+      window.__notmuchUserZoom = function (value) { userZoom = value; zoom(); };
       fit();
-      window.addEventListener('load', fit);
-      window.addEventListener('resize', fit);
+      window.addEventListener('load', schedule, true);
+      window.addEventListener('error', schedule, true);
+      window.addEventListener('resize', schedule);
     })();
     """
+}
 
+private struct IsolatedMailWebView: UIViewRepresentable {
+    static let handlerName = "mailLayout"
     /// Highlights matches of a query in the app's own content world (page scripts stay disabled).
     /// Returns [count, y of the current match, its index]; an empty query clears the highlights.
     static let findScript = """
@@ -251,7 +271,7 @@ private struct IsolatedMailWebView: UIViewRepresentable {
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         let controller = WKUserContentController()
         controller.addUserScript(WKUserScript(
-            source: Self.fitScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+            source: MailLayout.fitScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
         ))
         controller.addUserScript(WKUserScript(
             source: Self.findScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
