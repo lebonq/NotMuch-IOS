@@ -107,6 +107,34 @@ struct JournalPlan: Equatable {
     var kept: [JournalConflict]
 }
 
+/// What the journal needs from the server. `MailServer` is the real one; tests supply
+/// their own so `OfflineJournal.replay` can be driven without a network.
+protocol JournalTransport: Sendable {
+    var origin: URL { get }
+    /// Sends one change (with its fixed operation ID) and returns the server's answer.
+    func deliver(_ entry: JournalEntry) async throws -> MutationResult
+    /// The login the server knows this session by (`GET session`).
+    func login() async throws -> String
+    /// Checks a change against the server's current labels before its first delivery.
+    func plan(for entry: JournalEntry, history: Bool, own: Set<String>) async throws -> JournalPlan
+}
+
+extension MailServer: JournalTransport {
+    func deliver(_ entry: JournalEntry) async throws -> MutationResult {
+        try await OfflineJournal.send(entry, server: self)
+    }
+
+    func login() async throws -> String {
+        struct Session: Decodable { let login: String }
+        let session: Session = try await get(["session"])
+        return session.login
+    }
+
+    func plan(for entry: JournalEntry, history: Bool, own: Set<String>) async throws -> JournalPlan {
+        try await OfflineJournal.plan(for: entry, server: self, history: history, own: own)
+    }
+}
+
 /// Changes made offline, kept on this iPhone per server origin (user data, not cache)
 /// and replayed in order once the server answers.
 @MainActor
@@ -130,8 +158,34 @@ final class OfflineJournal: ObservableObject {
     /// changes, which are not conflicts.
     private var ownOperations: [String] = []
 
+    /// The journal file could not be read or written: edits may exist only in memory, or
+    /// an unreadable file was set aside. Shown with the offline changes; nil when fine.
+    @Published private(set) var storageProblem: String?
+
+    /// The login the waiting changes were made under; nil until a server has confirmed it
+    /// (journals written before this existed have none).
+    @Published private(set) var recordedLogin: String?
+    /// Waiting changes belong to another login than the paired one (the iPhone was paired
+    /// again as someone else). Nothing is sent or shown on the mail list until the user
+    /// decides: keep them for this login, or discard them.
+    @Published private(set) var identityConflict: IdentityConflict?
+
+    struct IdentityConflict: Equatable {
+        let recorded: String
+        let current: String
+    }
+
     private var origin: URL?
     private var lastAttempt: Date?
+    /// Where journals are kept; injectable for tests.
+    private let directory: URL
+    /// The file of the bound origin exists but could not be loaded and could not be moved
+    /// aside, so saving would overwrite waiting edits.
+    private var overwriteBlocked = false
+
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "NotMuchJournal")) {
+        self.directory = directory
+    }
 
     private struct Document: Codable {
         var entries: [JournalEntry] = []
@@ -140,19 +194,57 @@ final class OfflineJournal: ObservableObject {
         var labelHistory: Bool?
         var lastContact: Date?
         var ownOperations: [String]?
+        var login: String?
     }
 
     /// Loads the journal of a server; changes of other servers are never touched.
     func bind(origin: URL) {
         guard origin != self.origin else { return }
         self.origin = origin
-        let document = (try? Data(contentsOf: file(origin))).flatMap { try? JSONDecoder().decode(Document.self, from: $0) } ?? Document()
+        let document = load(file(origin))
         entries = document.entries
         conflicts = document.conflicts
         logicalReplay = document.logicalReplay
         labelHistory = document.labelHistory
         lastContact = document.lastContact
         ownOperations = document.ownOperations ?? []
+        recordedLogin = document.login
+        identityConflict = nil
+    }
+
+    /// Reads a journal file. A missing file is an empty journal; an unreadable one is moved
+    /// aside before anything can overwrite it, and the problem is published.
+    private func load(_ url: URL) -> Document {
+        overwriteBlocked = false
+        storageProblem = nil
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            let cocoa = error as NSError
+            let missing = cocoa.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(cocoa.code)
+            if !missing {
+                overwriteBlocked = true
+                storageProblem = "Offline changes could not be read from this iPhone (\(error.localizedDescription)). They are left untouched; new changes are not saved."
+            }
+            return Document()
+        }
+        do {
+            return try JSONDecoder().decode(Document.self, from: data)
+        } catch {
+            let stamp = Int(Date().timeIntervalSince1970 * 1000)
+            let aside = url.deletingLastPathComponent()
+                .appending(path: url.deletingPathExtension().lastPathComponent + ".corrupt-\(stamp).json")
+            do {
+                try FileManager.default.moveItem(at: url, to: aside)
+                storageProblem = "The saved offline changes could not be read and were set aside as \(aside.lastPathComponent). Pending edits from before may be missing."
+            } catch {
+                overwriteBlocked = true
+                storageProblem = "The saved offline changes could not be read and could not be set aside. They are left untouched; new changes are not saved."
+            }
+            return Document()
+        }
     }
 
     /// Server features from `capabilities`.
@@ -177,7 +269,7 @@ final class OfflineJournal: ObservableObject {
     var waiting: [JournalEntry] { entries.filter { $0.state == .pending } }
     var needsAttention: [JournalEntry] { entries.filter { $0.state != .pending } }
     /// Offline changes can be recorded: the server is known to take logical replays.
-    var available: Bool { origin != nil && logicalReplay == true }
+    var available: Bool { origin != nil && logicalReplay == true && identityConflict == nil }
 
     func noteStore(_ store: String) {
         let replaced = entries.indices.filter {
@@ -196,6 +288,9 @@ final class OfflineJournal: ObservableObject {
     /// Records a change made without the server. `summaries` are the messages as shown.
     func record(path: [String], ids: [String], add: [String] = [], remove: [String] = [],
                 summaries: [MailSummary], label: String, store: String? = nil) throws {
+        if identityConflict != nil {
+            throw MailError("Offline changes made under another login are waiting for review. Open Offline changes first.")
+        }
         guard available else {
             throw MailError("This server can’t take changes made offline. Try again once it is reachable.")
         }
@@ -285,7 +380,10 @@ final class OfflineJournal: ObservableObject {
     }
 
     /// Pending changes show until the server applies them.
-    private var waitingOrSent: [JournalEntry] { entries.filter { $0.state == .pending } }
+    /// Changes of another login are never shown on this login's mail.
+    private var waitingOrSent: [JournalEntry] {
+        identityConflict == nil ? entries.filter { $0.state == .pending } : []
+    }
 
     // MARK: Review
 
@@ -293,17 +391,63 @@ final class OfflineJournal: ObservableObject {
     func discardAll() {
         entries = []
         conflicts = []
+        settleIdentity()
         save()
     }
 
     func discard(_ entry: JournalEntry) {
         entries.removeAll { $0.id == entry.id }
+        settleIdentity()
         save()
+    }
+
+    /// The user reviewed changes made under another login and keeps them for the paired
+    /// one. They are sent on the next replay.
+    func adoptForCurrentLogin() {
+        guard let conflict = identityConflict else { return }
+        recordedLogin = conflict.current
+        identityConflict = nil
+        save()
+    }
+
+    /// Once nothing of the other login is left there is nothing to review.
+    private func settleIdentity() {
+        guard let conflict = identityConflict, entries.isEmpty, conflicts.isEmpty else { return }
+        recordedLogin = conflict.current
+        identityConflict = nil
+    }
+
+    /// Compares the paired login with the one the waiting changes were made under.
+    /// Returns whether changes may be sent. The same login, or no recorded one, is
+    /// accepted (and recorded); a different login with something waiting is a conflict
+    /// the user must settle, so nothing is sent and nothing is dropped.
+    func verifyIdentity(server: some JournalTransport) async throws -> Bool {
+        let bound = origin
+        guard server.origin == bound else { return false }
+        let current = try await server.login()
+        guard origin == bound else { return false }
+        guard let recorded = recordedLogin else {
+            recordedLogin = current
+            save()
+            return true
+        }
+        if recorded == current {
+            identityConflict = nil
+            return true
+        }
+        if entries.isEmpty && conflicts.isEmpty {
+            recordedLogin = current
+            identityConflict = nil
+            save()
+            return true
+        }
+        identityConflict = IdentityConflict(recorded: recorded, current: current)
+        return false
     }
 
     /// Sends a rejected or set-aside change again, under a new operation ID, in its place.
     func retry(_ entry: JournalEntry) {
-        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        guard identityConflict == nil, let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
         entries[index].id = UUID().uuidString.lowercased()
         entries[index].state = .pending
         entries[index].attempts = 0
@@ -313,11 +457,13 @@ final class OfflineJournal: ObservableObject {
 
     func dismiss(_ conflict: JournalConflict) {
         conflicts.removeAll { $0.id == conflict.id }
+        settleIdentity()
         save()
     }
 
     func dismissAllConflicts() {
         conflicts = []
+        settleIdentity()
         save()
     }
 
@@ -338,34 +484,48 @@ final class OfflineJournal: ObservableObject {
 
     /// Sends waiting changes in order. Stops at the first answer that leaves the outcome
     /// open (no connection, server busy), keeping the entry with the same operation ID.
-    func replay(server: MailServer, onSessionExpired: ((MailError) -> Void)? = nil, force: Bool = false) async {
+    func replay(server: some JournalTransport, onSessionExpired: ((MailError) -> Void)? = nil, force: Bool = false) async {
         guard !replaying, logicalReplay == true, server.origin == origin, !waiting.isEmpty else { return }
         // Automatic triggers come in bursts (network, foreground, new mail): space them out.
         if !force, let lastAttempt, Date().timeIntervalSince(lastAttempt) < 5 { return }
         replaying = true
         lastAttempt = Date()
         defer { replaying = false }
+        // Changes are only sent under the login they were made under.
+        do {
+            guard try await verifyIdentity(server: server) else { return }
+        } catch {
+            if let failure = error as? MailError, failure.expired { onSessionExpired?(failure) }
+            return
+        }
         var sent = false
         defer { if sent { delivered += 1 } }
+        let bound = origin
         queue: while let index = entries.firstIndex(where: { $0.state == .pending }) {
             let entry = entries[index]
             if entry.attempts == 0, entry.resolved != true {
                 // Read the server's labels first: they are what this change may replace.
                 // Before the first delivery only, so the request never changes once sent.
                 let own = Set(ownOperations).union(entries.map(\.id))
-                if let plan = try? await Self.plan(for: entry, server: server, history: labelHistory == true, own: own),
-                   let position = entries.firstIndex(where: { $0.id == entry.id }) {
+                let planned = try? await server.plan(for: entry, history: labelHistory == true, own: own)
+                // The journal may have changed or moved to another server during the await.
+                guard origin == bound else { break queue }
+                if let plan = planned, let position = entries.firstIndex(where: { $0.id == entry.id }) {
                     entries.replaceSubrange(position...position, with: plan.entries)
                     conflicts += plan.kept
                     save()
                     continue queue
                 }
+                if Task.isCancelled { break queue }
+                guard entries.contains(where: { $0.id == entry.id }) else { continue queue }
             }
-            entries[index].attempts += 1
+            guard let start = entries.firstIndex(where: { $0.id == entry.id }) else { continue queue }
+            entries[start].attempts += 1
             save()
             let outcome: Outcome
             do {
-                let result = try await Self.send(entry, server: server)
+                let result = try await server.deliver(entry)
+                guard origin == bound else { break queue }
                 sent = true
                 let issue = result.issue(expected: entry.ids)
                 if issue == nil {
@@ -377,8 +537,19 @@ final class OfflineJournal: ObservableObject {
                 }
                 outcome = .rejected(issue ?? "The server could not apply the change.", stop: false)
             } catch {
+                guard origin == bound else { break queue }
+                if Self.wasNotSent(error) || Task.isCancelled {
+                    // Nothing reached the server: this try does not count against the budget.
+                    if let position = entries.firstIndex(where: { $0.id == entry.id }), entries[position].attempts > 0 {
+                        entries[position].attempts -= 1
+                        entries[position].error = Task.isCancelled ? entries[position].error : error.localizedDescription
+                        save()
+                    }
+                    break queue
+                }
                 outcome = Self.classify(error)
             }
+            guard origin == bound else { break queue }
             guard let position = entries.firstIndex(where: { $0.id == entry.id }) else { continue queue }
             switch outcome {
             case .expired(let failure):
@@ -427,6 +598,14 @@ final class OfflineJournal: ObservableObject {
         }
     }
 
+    /// The delivery provably never reached the server: cancelled, or failed before a
+    /// connection existed. Such a try is not counted. Errors that can happen after the
+    /// request went out (timeouts, connection lost) are not listed.
+    nonisolated static func wasNotSent(_ error: Error) -> Bool {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return true }
+        return isUnsent(error)
+    }
+
     /// Classifies a failed delivery by HTTP status and the server's machine code only.
     nonisolated static func classify(_ error: Error) -> Outcome {
         guard let failure = error as? MailError, let status = failure.status else {
@@ -448,7 +627,7 @@ final class OfflineJournal: ObservableObject {
         }
     }
 
-    nonisolated private static func send(_ entry: JournalEntry, server: MailServer) async throws -> MutationResult {
+    nonisolated static func send(_ entry: JournalEntry, server: MailServer) async throws -> MutationResult {
         var body: [String: Any] = ["ids": entry.ids, "logical_replay": true]
         if let store = entry.store { body["store_uuid"] = store }
         if !entry.isAction {
@@ -586,15 +765,19 @@ final class OfflineJournal: ObservableObject {
     private func save() {
         guard let origin else { return }
         let url = file(origin)
+        guard !overwriteBlocked else { return }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(Document(
                 entries: entries, conflicts: conflicts, logicalReplay: logicalReplay,
-                labelHistory: labelHistory, lastContact: lastContact, ownOperations: ownOperations
+                labelHistory: labelHistory, lastContact: lastContact, ownOperations: ownOperations,
+                login: recordedLogin
             ))
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            storageProblem = nil
         } catch {
             // Kept in memory; the next save tries again.
+            storageProblem = "Offline changes could not be saved on this iPhone (\(error.localizedDescription)). They are kept until the app closes; free space or unlock the iPhone."
         }
     }
 
@@ -602,6 +785,6 @@ final class OfflineJournal: ObservableObject {
     /// does not touch waiting changes.
     private func file(_ origin: URL) -> URL {
         let name = SHA256.hash(data: Data(origin.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
-        return URL.applicationSupportDirectory.appending(path: "NotMuchJournal").appending(path: name + ".json")
+        return directory.appending(path: name + ".json")
     }
 }

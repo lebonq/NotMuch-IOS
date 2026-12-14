@@ -42,7 +42,7 @@ struct TagBadge: View {
         return UInt32(hex.prefix(6), radix: 16)
     }
 
-    // Match core::TagColor::generate and the PWA over the UTF-8 bytes.
+    // Match core::TagColor::generate over the UTF-8 bytes.
     private var generatedColor: UInt32 {
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in name.utf8 {

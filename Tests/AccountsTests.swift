@@ -98,4 +98,11 @@ final class AccountsTests: XCTestCase {
         XCTAssertFalse(AccountDraft.looksLikeAddress("me@example."))
         XCTAssertFalse(AccountDraft.looksLikeAddress(""))
     }
+
+    func testAFailedIfMatchIsStaleLikeAConflict() {
+        XCTAssertTrue(MailError("x", status: 409).isStale)
+        XCTAssertTrue(MailError("x", status: 412).isStale)
+        XCTAssertFalse(MailError("x", status: 422).isStale)
+        XCTAssertFalse(MailError("x", status: 412).isConflict, "drafts keep their 409-only meaning")
+    }
 }

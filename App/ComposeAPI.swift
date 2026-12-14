@@ -73,6 +73,20 @@ struct DraftFields: Codable, Equatable {
     var bodyFormat: String
 }
 
+/// Merges a save response with edits typed while the save was in flight.
+enum DraftSaveMerge {
+    /// `draft` is what to show, `saved` is what the server now holds (so `draft != saved` means dirty).
+    static func apply(sent: DraftFields, current: DraftFields, response: Draft) -> (draft: Draft, saved: DraftFields) {
+        guard current != sent else { return (response, response.fields) }
+        var merged = response
+        merged.fields = current
+        merged.fields.version = response.fields.version
+        var saved = sent
+        saved.version = response.fields.version
+        return (merged, saved)
+    }
+}
+
 struct DraftAttachment: Decodable, Identifiable {
     let index: Int
     let name: String
@@ -266,6 +280,9 @@ extension MailServer {
             review.clear()
             throw failure
         } catch let failure as MailError where failure.expired {
+            // `expired` is only built from an HTTP 401 of this request (MailServer.validate), which
+            // proves the server refused it; a transport error never sets it.
+            review.clear()
             throw failure
         } catch {
             throw MailError(

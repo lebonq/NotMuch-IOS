@@ -93,7 +93,8 @@ private struct InboxView: View {
     }
 
     private func expireSession(_ failure: MailError) {
-        guard let expiredSession = server?.token else { return }
+        guard let expiredServer = server else { return }
+        let expiredSession = expiredServer.token
         OfflineSync.shared.configure(server: nil, onSessionExpired: nil)
         server = nil
         do {
@@ -103,7 +104,11 @@ private struct InboxView: View {
             self.error = "\(failure.localizedDescription) \(error.localizedDescription)"
         }
         Task {
-            do { try await ConversationCache.shared.invalidate(session: expiredSession) }
+            do {
+                // The offline journal is not touched: waiting edits survive a sign-in.
+                _ = try await MailIndex.shared.setMode(.off, server: expiredServer)
+                try await ConversationCache.shared.invalidate(session: expiredSession)
+            }
             catch { self.error = "\(failure.localizedDescription) Offline copies could not be cleared." }
         }
     }

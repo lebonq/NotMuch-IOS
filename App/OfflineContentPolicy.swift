@@ -135,13 +135,13 @@ final class OfflineContent: ObservableObject {
         defer { running = false }
         let listed = Date()
         do {
-            let stopped = try await Self.run(
+            let result = try await Self.run(
                 server: server, policy: policy, attachments: attachments, pageSize: pageSize, force: force
             ) { done, total in
                 self.done = done
                 self.total = total
             }
-            message = stopped ? "Storage limit reached: the newest mail that fits is kept." : nil
+            message = Self.message(stopped: result.stopped, skipped: result.skipped)
             lastSynced = Date()
             OfflineJournal.shared.noteContact(listed)
         } catch is CancellationError {
@@ -175,16 +175,37 @@ final class OfflineContent: ObservableObject {
         }
     }
 
-    /// Returns true when it stopped because the storage limit was reached.
+    /// How a conversation of `size` bytes fits the storage limit, with `used` already taken.
+    enum Fit: Equatable { case take, skip, stop }
+
+    /// A conversation larger than the whole limit can never be saved: skip it and go on, so
+    /// it does not cost the older mail that would fit. One that merely does not fit in what
+    /// is left ends the download (the newest mail is kept, older mail is dropped).
+    nonisolated static func fit(size: Int, used: Int, limit: Int) -> Fit {
+        if size > limit { return .skip }
+        return used + size <= limit ? .take : .stop
+    }
+
+    nonisolated static func message(stopped: Bool, skipped: Int) -> String? {
+        var parts: [String] = []
+        if stopped { parts.append("Storage limit reached: the newest mail that fits is kept.") }
+        if skipped > 0 {
+            parts.append("\(skipped) conversation\(skipped == 1 ? " is" : "s are") larger than the storage limit and not saved.")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// `stopped`: the storage limit was reached. `skipped`: conversations that alone exceed
+    /// the limit and were left out.
     nonisolated private static func run(
         server: MailServer, policy: OfflinePolicy, attachments: Bool, pageSize: Int, force: Bool,
         progress: @escaping @MainActor (Int, Int) -> Void
-    ) async throws -> Bool {
+    ) async throws -> (stopped: Bool, skipped: Int) {
         let cache = ConversationCache.shared
         let session = server.token
         guard let query = policy.query(now: Date()) else {
             if await !cache.manifest(session: session).entries.isEmpty { try await cache.unpinAll(session: session) }
-            return false
+            return (false, 0)
         }
         var manifest = await cache.manifest(session: session)
         var scope = SearchScope()
@@ -196,7 +217,7 @@ final class OfflineContent: ObservableObject {
         if !force, first.revision == manifest.revision, manifest.query == query,
            manifest.attachments == attachments {
             // Nothing changed, and attachments that waited for Wi-Fi are not due yet.
-            return false
+            return (false, 0)
         }
         var pages = PagedResults(threaded: false)
         var consistent = pages.append(first)
@@ -224,22 +245,37 @@ final class OfflineContent: ObservableObject {
 
         // 3. Download new and changed conversations, newest first, within the storage limit.
         var used = 0
+        var skipped = 0
         for (position, thread) in threads.enumerated() {
             try Task.checkCancellation()
             let known = manifest.entries[thread.threadID]
             let present = await cache.hasConversation(threadID: thread.threadID, session: session)
             var conversation: MailConversation?
             if let known, known.stamp == thread.stamp, present {
-                guard used + known.bytes <= policy.maxBytes else {
+                switch fit(size: known.bytes, used: used, limit: policy.maxBytes) {
+                case .stop:
                     try await dropRemaining(threads, from: position, session: session)
-                    return true
+                    return (true, skipped)
+                case .skip:
+                    try await cache.remove(threadIDs: [thread.threadID], session: session)
+                    skipped += 1
+                    await progress(position + 1, threads.count)
+                    continue
+                case .take:
+                    used += known.bytes
                 }
-                used += known.bytes
             } else {
                 let (opened, data, _) = try await server.conversation(id: thread.threadID)
-                guard used + data.count <= policy.maxBytes else {
+                switch fit(size: data.count, used: used, limit: policy.maxBytes) {
+                case .stop:
                     try await dropRemaining(threads, from: position, session: session)
-                    return true
+                    return (true, skipped)
+                case .skip:
+                    skipped += 1
+                    await progress(position + 1, threads.count)
+                    continue
+                case .take:
+                    break
                 }
                 try await cache.pin(data, threadID: thread.threadID, stamp: thread.stamp, session: session)
                 used += data.count
@@ -255,7 +291,7 @@ final class OfflineContent: ObservableObject {
                         }
                         guard used + attachment.size <= policy.maxBytes else {
                             try await dropRemaining(threads, from: position + 1, session: session)
-                            return true
+                            return (true, skipped)
                         }
                         try Task.checkCancellation()
                         let (data, _) = try await server.request(["messages", mail.id, "attachments", String(attachment.index)])
@@ -271,7 +307,7 @@ final class OfflineContent: ObservableObject {
             revision: consistent ? snapshot.revision : nil, query: query,
             attachments: attachments, session: session
         )
-        return false
+        return (false, skipped)
     }
 
     /// Frees the older pinned conversations that no longer fit the storage limit.

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Shared look borrowed from the PWA (web/src/lib/format.ts, systemTags.ts).
+/// Shared look of the NotMuch clients.
 enum MailStyle {
     /// Tags with built-in meaning; never shown as user label chips.
     static let systemTags: Set<String> = ["inbox", "unread", "sent", "draft", "trash", "junk", "flagged", "muted"]
@@ -41,7 +41,7 @@ enum MailStyle {
     }
 }
 
-/// Initials on a soft accent disc, as on PWA rows, contacts and accounts.
+/// Initials on a soft accent disc, as on rows, contacts and accounts.
 struct InitialsAvatar: View {
     let name: String
     var size: CGFloat = 36

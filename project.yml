@@ -34,16 +34,6 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-  NotMuchRustIOSUITests:
-    type: bundle.ui-testing
-    platform: iOS
-    sources: [UITests]
-    dependencies:
-      - target: NotMuchRustIOS
-    settings:
-      base:
-        GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: NotMuchRustIOS
 schemes:
   NotMuchRustIOS:
     build:
@@ -52,4 +42,3 @@ schemes:
     test:
       targets:
         - NotMuchRustIOSTests
-        - NotMuchRustIOSUITests

@@ -114,4 +114,9 @@ final class ReaderParityTests: XCTestCase {
         XCTAssertEqual(ReaderZoom.clamped(5), 2)
         XCTAssertEqual(ReaderZoom.clamped(1.25), 1.25)
     }
+
+    func testRemoteImagesAreNeverAllowedOverPlainHTTP() {
+        XCTAssertEqual(FormattedMessageView.imageSources(remoteAllowed: false), "data:")
+        XCTAssertEqual(FormattedMessageView.imageSources(remoteAllowed: true), "data: https:")
+    }
 }

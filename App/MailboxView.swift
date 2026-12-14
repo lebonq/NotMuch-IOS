@@ -12,7 +12,7 @@ struct MailboxView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var notificationRouter = NotificationRouter.shared
     @State private var scope = SearchScope()
-    /// The query being edited; it shows the active query, as the PWA search box does.
+    /// The query being edited; it shows the active query.
     @State private var searchText = ""
     /// Quick scope under the search field. `scope.query` is the refined query while one is on;
     /// `chipBase` remembers the query it refines.
@@ -56,6 +56,15 @@ struct MailboxView: View {
     @State private var mutating = false
     @State private var mutationError: String?
     @State private var undoToken: String?
+    /// Changes asked for while another was in flight; sent in order once it finished.
+    @State private var queuedMutations: [QueuedMutation] = []
+
+    private struct QueuedMutation {
+        let path: [String]
+        let ids: [String]
+        let add: [String]?
+        let remove: [String]?
+    }
     @State private var undoText = MutationToast.fallback
     @State private var labels: [String]?
     /// Every label the server listed, saved with the catalog so lists work offline.
@@ -585,8 +594,8 @@ struct MailboxView: View {
         }
     }
 
-    /// First row of the list: visible at the top of the mailbox, scrolled away with the mail,
-    /// like the PWA's search box. iOS's `.searchable` is either hidden at first or always pinned.
+    /// First row of the list: visible at the top of the mailbox, scrolled away with the mail.
+    /// iOS's `.searchable` is either hidden at first or always pinned.
     private var searchField: some View {
         HStack {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -787,15 +796,41 @@ struct MailboxView: View {
     @MainActor private func mutate(
         path: [String], ids: [String], add: [String]? = nil, remove: [String]? = nil
     ) async {
-        guard canWrite, !mutating, !ids.isEmpty else { return }
+        guard canWrite, !ids.isEmpty else { return }
         if offline {
             recordOffline(path: path, ids: ids, add: add, remove: remove)
             return
         }
-        guard let revision else { return }
+        if mutating {
+            // A swipe made while another change is in flight waits its turn, not dropped.
+            queuedMutations.append(QueuedMutation(path: path, ids: ids, add: add, remove: remove))
+            return
+        }
+        await performMutation(path: path, ids: ids, add: add, remove: remove)
+        await drainQueuedMutations()
+    }
+
+    @MainActor private func drainQueuedMutations() async {
+        while !mutating, !queuedMutations.isEmpty {
+            let next = queuedMutations.removeFirst()
+            if offline {
+                recordOffline(path: next.path, ids: next.ids, add: next.add, remove: next.remove)
+            } else {
+                await performMutation(path: next.path, ids: next.ids, add: next.add, remove: next.remove)
+            }
+        }
+    }
+
+    @MainActor private func performMutation(
+        path: [String], ids: [String], add: [String]?, remove: [String]?
+    ) async {
+        guard let revision else {
+            mutationError = "The mailbox is still loading. Try the change again in a moment."
+            return
+        }
         mutating = true
         mutationError = nil
-        undoToken = nil
+        // The previous undo stays available until this change succeeds and replaces it.
         defer { mutating = false }
         do {
             let input = MessageMutation(
@@ -855,6 +890,10 @@ struct MailboxView: View {
     private var changesText: String? {
         let conflicts = journal.conflicts.count
         let attention = journal.needsAttention.count
+        if let problem = journal.storageProblem { return problem }
+        if let mismatch = journal.identityConflict {
+            return "\(journal.entries.count) offline change\(journal.entries.count == 1 ? "" : "s") made as \(mismatch.recorded) are waiting for your review"
+        }
         if conflicts > 0 {
             return conflicts == 1 ? "1 conflict: your iPhone change replaced the server’s" : "\(conflicts) conflicts: your iPhone changes replaced the server’s"
         }
@@ -867,13 +906,15 @@ struct MailboxView: View {
         guard !mutating else { return }
         mutating = true
         mutationError = nil
-        undoToken = nil
         defer { mutating = false }
         do {
             let result = try await server.mutate(["undo", token], durable: durable)
+            undoToken = nil
             mutationError = result.issue(expected: nil)
         } catch { presentMutation(error) }
         await load(reset: true, preservePages: true)
+        mutating = false
+        await drainQueuedMutations()
     }
 
     @MainActor private func presentMutation(_ failure: Error) {

@@ -77,4 +77,27 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(NotificationPreferences.time(425), "07:05")
         XCTAssertEqual(NotificationPreferences.time(1440 + 60), "01:00")
     }
+
+    func testQuietOrDisabledPagesStaySilent() throws {
+        let base = document([arrival("a@example.test")])
+        let quiet = try page(base.replacingOccurrences(of: "\"quiet\":false", with: "\"quiet\":true"))
+        XCTAssertTrue(NotificationContract.alerts(for: quiet).isEmpty)
+        let off = try page(base.replacingOccurrences(of: "\"enabled\":true", with: "\"enabled\":false"))
+        XCTAssertTrue(NotificationContract.alerts(for: off).isEmpty)
+        let quietGap = try page(base.replacingOccurrences(of: "\"quiet\":false", with: "\"quiet\":true")
+            .replacingOccurrences(of: "\"gap\":false", with: "\"gap\":true"))
+        XCTAssertTrue(NotificationContract.alerts(for: quietGap).isEmpty)
+    }
+
+    func testGapPostsOneStableSummary() throws {
+        let gap = try page(document([arrival("a@example.test")]).replacingOccurrences(of: "\"gap\":false", with: "\"gap\":true"))
+        let alerts = NotificationContract.alerts(for: gap)
+        XCTAssertEqual(alerts.count, 2)
+        XCTAssertEqual(alerts[0].identifier, "mail-gap-boot:4")
+        XCTAssertTrue(alerts[0].body.contains("may not have been announced"))
+        XCTAssertNil(alerts[0].threadId)
+        let hidden = try page(document([]).replacingOccurrences(of: "\"gap\":false", with: "\"gap\":true")
+            .replacingOccurrences(of: "\"hide_content\":false", with: "\"hide_content\":true"))
+        XCTAssertEqual(NotificationContract.alerts(for: hidden).count, 1)
+    }
 }

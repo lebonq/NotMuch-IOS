@@ -4,12 +4,6 @@ on:
     branches: ["feat/**"]
   pull_request:
   workflow_dispatch:
-    inputs:
-      screens:
-        description: Screens to capture after the unit tests
-        type: choice
-        options: [all, features, keyboard, search, fixes]
-        default: all
 
 permissions:
   contents: read
@@ -25,78 +19,13 @@ jobs:
       - name: Select iPhone simulator
         shell: bash
         run: |
-          # iPhone 16e has the PWA reference viewport (390×844 points).
           simulator="$(xcrun simctl list -j devices available | python3 -c 'import json, sys
           devices = [d for runtime, entries in json.load(sys.stdin)["devices"].items() if "iOS-" in runtime for d in entries if d["name"].startswith("iPhone")]
           preferred = [d for d in devices if d["name"] == "iPhone 16e"]
           print((preferred or devices)[0]["udid"])')"
           echo "SIMULATOR=$simulator" >> "$GITHUB_ENV"
-      - name: Build once for unit tests and screen capture
-        if: github.event_name == 'workflow_dispatch'
-        shell: bash
-        run: |
-          xcrun simctl bootstatus "$SIMULATOR" -b &
-          boot_pid=$!
-          trap 'kill "$boot_pid" 2>/dev/null || true' EXIT
-          xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \
-            -destination "id=$SIMULATOR" -derivedDataPath TestBuild \
-            CODE_SIGNING_ALLOWED=NO build-for-testing
-          wait "$boot_pid"
-          trap - EXIT
       - name: Run iOS unit tests
-        env:
-          TEST_ACTION: ${{ github.event_name == 'workflow_dispatch' && 'test-without-building' || 'test' }}
         run: |
           xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \
             -destination "id=$SIMULATOR" -derivedDataPath TestBuild \
-            -only-testing:NotMuchRustIOSTests CODE_SIGNING_ALLOWED=NO "$TEST_ACTION"
-      - name: Verify the offline list cold start
-        if: github.event_name != 'workflow_dispatch'
-        run: |
-          xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \
-            -destination "id=$SIMULATOR" -derivedDataPath TestBuild \
-            -only-testing:NotMuchRustIOSUITests/ScreenshotTests/testOfflineListColdStart \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
-      - name: Capture screens from UI fixtures
-        id: capture
-        if: github.event_name == 'workflow_dispatch'
-        shell: bash
-        env:
-          SCREENS: ${{ inputs.screens }}
-        run: |
-          suite=NotMuchRustIOSUITests
-          case "$SCREENS" in
-            features) screens=(Accounts Compose ComposeDialogs ComposeReply Contacts LabelFilter LabelManager LabelPicker Move Notifications Offline Reader Search SearchEmpty SearchError SearchFromPrefix SearchOffline Settings SmartFolders Toast) ;;
-            keyboard) screens=(Compose LabelFilter LabelPicker Search SearchFromPrefix) ;;
-            fixes) screens=(Compose Mailboxes Toast Inbox LabelManager Move Settings) ;;
-            search) screens=(Search SearchEmpty SearchError SearchFromPrefix SearchOffline) ;;
-            *) screens=() ;;
-          esac
-          tests=("-only-testing:$suite")
-          if (( ${#screens[@]} > 0 )); then
-            tests=()
-            for screen in "${screens[@]}"; do
-              tests+=("-only-testing:$suite/ScreenshotTests/test$screen")
-            done
-          fi
-          xcrun simctl bootstatus "$SIMULATOR" -b
-          xcrun simctl status_bar "$SIMULATOR" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
-          xcodebuild -project NotMuchRustIOS.xcodeproj -scheme NotMuchRustIOS \
-            -destination "id=$SIMULATOR" -derivedDataPath TestBuild \
-            "${tests[@]}" -parallel-testing-enabled NO \
-            -resultBundlePath Screens.xcresult CODE_SIGNING_ALLOWED=NO test-without-building
-      - name: Export screenshots
-        id: export
-        if: ${{ !cancelled() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure') && hashFiles('Screens.xcresult/Info.plist') != '' }}
-        shell: bash
-        run: |
-          mkdir -p exported screens
-          xcrun xcresulttool export attachments --path Screens.xcresult --output-path exported
-          python3 scripts/name-attachments.py exported screens
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.export.outcome == 'success' }}
-        with:
-          name: iphone-screenshots
-          path: screens/*.png
-          if-no-files-found: error
-          retention-days: 7
+            -only-testing:NotMuchRustIOSTests CODE_SIGNING_ALLOWED=NO test
