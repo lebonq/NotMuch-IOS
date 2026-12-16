@@ -329,9 +329,9 @@ final class OfflineJournal: ObservableObject {
         case .markUnread: return (["unread"], [])
         case .star: return (["flagged"], [])
         case .unstar: return ([], ["flagged"])
-        case .archive: return ([], ["inbox"])
+        case .archive: return ([], ["inbox", "unread"])
         case .junk: return (["junk"], ["inbox"])
-        case .trash: return (["trash"], ["inbox"])
+        case .trash: return (["trash"], ["inbox", "unread"])
         }
     }
 

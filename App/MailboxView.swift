@@ -47,6 +47,7 @@ struct MailboxView: View {
     @State private var error: String?
     @State private var catalogError: String?
     @State private var liveWarning: String?
+    @State private var serverVersionWarning: String?
     @State private var pendingRevision: String?
     @State private var disconnecting = false
     @State private var confirmDisconnect = false
@@ -139,6 +140,15 @@ struct MailboxView: View {
             .tabItem { Label("Settings", systemImage: "gearshape") }
             .tag(MailTab.settings)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let serverVersionWarning {
+                Label(serverVersionWarning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.regularMaterial)
+            }
+        }
         .tint(AccentChoice(stored: accentStored).color)
         .overlay { drawerOverlay }
         .onChange(of: showDrawer) { _, open in
@@ -187,6 +197,10 @@ struct MailboxView: View {
             skipped = 0
             hasMore = false
             await load(reset: true)
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await checkServerVersion()
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
@@ -1293,6 +1307,19 @@ struct MailboxView: View {
         hasMore = results.hasMore
         revision = results.revision
         lastSync = Date()
+    }
+
+    @MainActor private func checkServerVersion() async {
+        guard let expected = Bundle.main.object(forInfoDictionaryKey: "NotMuchExpectedServerRelease") as? String,
+              !expected.isEmpty else { return }
+        let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            ?? "version unavailable"
+        while !Task.isCancelled {
+            let release: ServerRelease? = try? await server.get(["health"])
+            guard !Task.isCancelled else { return }
+            serverVersionWarning = release?.warning(expected: expected, appVersion: appVersion)
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+        }
     }
 
     @MainActor private func followRevisions() async {

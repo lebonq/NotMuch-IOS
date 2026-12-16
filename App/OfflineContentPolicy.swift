@@ -16,7 +16,7 @@ struct OfflinePolicy: Codable, Equatable {
     static let recentBytes = ConversationCache.recentBytes
     static let limitChoices = [250, 500, 1000, 2000]
 
-    var window: Window = .recent
+    var window: Window = .month
     var includeAttachments = false
     var limitMB = 500
     /// Download attachments only on networks that are not metered (Wi-Fi, not cellular or a
@@ -30,7 +30,7 @@ struct OfflinePolicy: Codable, Equatable {
     /// Settings saved by older versions lack newer keys; they keep their defaults.
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        window = try values.decodeIfPresent(Window.self, forKey: .window) ?? .recent
+        window = try values.decodeIfPresent(Window.self, forKey: .window) ?? .month
         includeAttachments = try values.decodeIfPresent(Bool.self, forKey: .includeAttachments) ?? false
         limitMB = try values.decodeIfPresent(Int.self, forKey: .limitMB) ?? 500
         attachmentsWifiOnly = try values.decodeIfPresent(Bool.self, forKey: .attachmentsWifiOnly) ?? true
@@ -207,39 +207,34 @@ final class OfflineContent: ObservableObject {
             if await !cache.manifest(session: session).entries.isEmpty { try await cache.unpinAll(session: session) }
             return (false, 0)
         }
-        var manifest = await cache.manifest(session: session)
         var scope = SearchScope()
         scope.query = query
         scope.threaded = false
 
         // 1. List every message of the period, page by page.
         let first = try await server.search(scope, page: 0, size: pageSize)
+        try Task.checkCancellation()
+        try await cache.observe(revision: first.revision, session: session)
+        var manifest = await cache.manifest(session: session)
         if !force, first.revision == manifest.revision, manifest.query == query,
            manifest.attachments == attachments {
             // Nothing changed, and attachments that waited for Wi-Fi are not due yet.
             return (false, 0)
         }
         var pages = PagedResults(threaded: false)
-        var consistent = pages.append(first)
-        var snapshot = first
+        guard pages.append(first) else { throw MailError("The server returned an invalid offline page.") }
         while pages.hasMore {
             try Task.checkCancellation()
-            snapshot = try await server.search(scope, page: pages.lastPage + 1, size: pageSize)
-            if !pages.append(snapshot) {
-                // Mail changed while listing: keep what is saved and finish on the next sync.
-                consistent = false
-                break
-            }
+            let snapshot = try await server.search(scope, page: pages.lastPage + 1, size: pageSize)
+            guard pages.append(snapshot) else { throw MailError("Mail changed during download. Try again.") }
         }
         let threads = stamps(pages.rows)
         await progress(0, threads.count)
 
         // 2. Delete what left the period (only from a complete listing).
-        if consistent {
-            let listed = Set(threads.map(\.threadID))
-            let gone = manifest.entries.keys.filter { !listed.contains($0) }
-            try await cache.remove(threadIDs: Array(gone), session: session)
-        }
+        let listed = Set(threads.map(\.threadID))
+        let gone = manifest.entries.keys.filter { !listed.contains($0) }
+        try await cache.remove(threadIDs: Array(gone), session: session)
         if !policy.includeAttachments { try await cache.removePinnedAttachments(session: session) }
         manifest = await cache.manifest(session: session)
 
@@ -265,7 +260,9 @@ final class OfflineContent: ObservableObject {
                     used += known.bytes
                 }
             } else {
-                let (opened, data, _) = try await server.conversation(id: thread.threadID)
+                let (opened, data, revision) = try await server.conversation(id: thread.threadID)
+                try Task.checkCancellation()
+                guard revision == first.revision else { throw MailError("Mail changed during download. Try again.") }
                 switch fit(size: data.count, used: used, limit: policy.maxBytes) {
                 case .stop:
                     try await dropRemaining(threads, from: position, session: session)
@@ -294,7 +291,16 @@ final class OfflineContent: ObservableObject {
                             return (true, skipped)
                         }
                         try Task.checkCancellation()
-                        let (data, _) = try await server.request(["messages", mail.id, "attachments", String(attachment.index)])
+                        let (data, response) = try await server.request(["messages", mail.id, "attachments", String(attachment.index)])
+                        try Task.checkCancellation()
+                        guard response.value(forHTTPHeaderField: "X-Db-Revision") == first.revision else {
+                            throw MailError("Mail changed during download. Try again.")
+                        }
+                        guard data.count <= ConversationCache.maxAttachmentBytes else { continue }
+                        guard data.count <= policy.maxBytes - used else {
+                            try await dropRemaining(threads, from: position + 1, session: session)
+                            return (true, skipped)
+                        }
                         try await cache.storeAttachment(data, threadID: thread.threadID, messageID: mail.id, index: attachment.index, session: session)
                         used += data.count
                     }
@@ -304,7 +310,7 @@ final class OfflineContent: ObservableObject {
             if position % 25 == 24 { try await cache.flush(session: session) }
         }
         await cache.setSyncState(
-            revision: consistent ? snapshot.revision : nil, query: query,
+            revision: first.revision, query: query,
             attachments: attachments, session: session
         )
         return (false, skipped)

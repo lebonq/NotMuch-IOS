@@ -59,6 +59,12 @@ final class OfflineSync: ObservableObject {
         running = false
     }
 
+    func stopAndWait() async {
+        let previous = task
+        stop()
+        await previous?.value
+    }
+
     func setMode(_ mode: MailIndexMode) async {
         guard let server else { return }
         stop()
@@ -115,9 +121,10 @@ final class OfflineSync: ObservableObject {
                 try Task.checkCancellation()
                 supported = caps.features.contains("mail_index")
                 OfflineJournal.shared.setFeatures(caps.features)
-                if supported == true,
-                   let stamp = response.value(forHTTPHeaderField: "X-Db-Revision"),
+                if let stamp = response.value(forHTTPHeaderField: "X-Db-Revision"),
                    let store = stamp.split(separator: ":").first {
+                    try await ConversationCache.shared.observe(revision: stamp, session: server.token)
+                    try Task.checkCancellation()
                     OfflineJournal.shared.noteStore(String(store))
                 }
                 // Record (or check) the login even when nothing waits, so edits made offline

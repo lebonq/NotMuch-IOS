@@ -45,7 +45,7 @@ private struct InboxView: View {
         Group {
             if let server {
                 MailboxView(server: server, onDisconnect: disconnect, onSessionExpired: expireSession)
-                    .id(server.token)
+                    .id(server.origin.absoluteString + "|" + server.token)
             } else {
                 ConnectView(initialAddress: address, notice: error) { paired in
                     error = nil

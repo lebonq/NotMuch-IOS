@@ -3,6 +3,8 @@
 <!-- Keys Xcode cannot generate; merged with GENERATE_INFOPLIST_FILE output. -->
 <plist version="1.0">
 <dict>
+	<key>NotMuchExpectedServerRelease</key>
+	<string>$(NOTMUCH_EXPECTED_SERVER_RELEASE)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>org.notmuchrust.ios.mail-check</string>

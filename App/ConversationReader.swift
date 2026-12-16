@@ -355,8 +355,13 @@ struct ConversationReader: View {
             revision = stamp
             conversationIsOffline = false
             cacheWarning = nil
-            do { try await ConversationCache.shared.store(data, threadID: opened.id, session: server.token) }
-            catch { cacheWarning = "This conversation couldn’t be saved for offline reading." }
+            do {
+                if let stamp { try await ConversationCache.shared.observe(revision: stamp, session: server.token) }
+                try Task.checkCancellation()
+                try await ConversationCache.shared.store(data, threadID: opened.id, session: server.token)
+            } catch is CancellationError {
+                return
+            } catch { cacheWarning = "This conversation couldn’t be saved for offline reading." }
         } catch {
             guard !Task.isCancelled else { return }
             if let failure = error as? MailError, failure.expired {

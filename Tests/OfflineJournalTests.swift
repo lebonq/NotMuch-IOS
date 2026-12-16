@@ -105,7 +105,7 @@ final class OfflineJournalTests: XCTestCase {
     }
 
     func testActionEffects() {
-        XCTAssertEqual(OfflineJournal.effect(path: ["actions", "archive"], add: [], remove: []).remove, ["inbox"])
+        XCTAssertEqual(OfflineJournal.effect(path: ["actions", "archive"], add: [], remove: []).remove, ["inbox", "unread"])
         XCTAssertEqual(OfflineJournal.effect(path: ["actions", "mark_read"], add: [], remove: []).remove, ["unread"])
         XCTAssertEqual(OfflineJournal.effect(path: ["actions", "trash"], add: [], remove: []).add, ["trash"])
         let tags = OfflineJournal.effect(path: ["tags"], add: ["a"], remove: ["b"])

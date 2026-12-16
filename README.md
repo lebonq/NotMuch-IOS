@@ -13,11 +13,13 @@ while paging, the app reloads them from the first page.
 
 **Offline mail list.** After pairing with a server that advertises `mail_index`,
 the iPhone automatically downloads message summaries. Inbox, All Mail, unread
-and label lists work offline, including configured account scopes. Opening a
-message or attachment and running a search require a connection. Under
-**Settings › Offline mail**, check list storage and progress, pause the download
-or turn it off and clear the list. Clearing leaves pending edits available for
-delivery and review. Older servers continue to support online browsing.
+and label lists work offline, including configured account scopes. In
+**Settings › Offline mail**, choose which conversations to keep. New installs
+download the last month by default. Attachments up to 10 MB can be included,
+with downloads restricted to Wi-Fi by default. Storage shows conversation,
+message and attachment counts and sizes. The offline list and downloaded
+conversations can be cleared independently. Pending edits remain available
+for delivery and review.
 
 **Changes made offline.** Label changes, read/unread and archive apply to the
 selected messages in the offline list. The journal keeps each change with a

@@ -13,7 +13,9 @@ struct OfflineSettingsView: View {
     @State private var policy = OfflinePolicy()
     @State private var from = Calendar.current.date(byAdding: .month, value: -1, to: Date()) ?? Date()
     @State private var to = Date()
-    @State private var usage = (count: 0, bytes: 0)
+    @State private var usage = ConversationCache.Usage()
+    @State private var storageError: String?
+    @State private var confirmClearContent = false
     @State private var confirmClear = false
     @State private var changing = false
 
@@ -24,7 +26,12 @@ struct OfflineSettingsView: View {
 
     var body: some View {
         List {
-            Section("Storage") { storageBlock }
+            Section("Storage") {
+                storageBlock
+                if let storageError { Text(storageError).foregroundStyle(Color.nmError) }
+                Button("Clear downloaded conversations", role: .destructive) { confirmClearContent = true }
+                    .disabled(changing)
+            }
             Section {
                 LabeledContent("Messages saved", value: status.saved.formatted())
                 if status.rebuilding {
@@ -102,7 +109,7 @@ struct OfflineSettingsView: View {
                 if content.running {
                     ProgressView(value: Double(content.done), total: Double(max(content.total, 1)))
                 } else {
-                    Button("Sync now") { sync.restartContent(force: true) }
+                    Button("Download now") { sync.restartContent(force: true) }
                         .disabled(policy.window == .recent)
                 }
                 if let note = content.message {
@@ -138,6 +145,11 @@ struct OfflineSettingsView: View {
         .onChange(of: content.running) { _, running in
             if !running { Task { await refreshUsage() } }
         }
+        .confirmationDialog("Clear downloaded conversations?", isPresented: $confirmClearContent) {
+            Button("Clear downloaded conversations", role: .destructive) { clearContent() }
+        } message: {
+            Text("The download window will switch to Recent conversations. Your mail list and pending edits stay on this iPhone.")
+        }
         .confirmationDialog("Clear the offline mail list?", isPresented: $confirmClear) {
             Button("Turn Off and Clear List", role: .destructive) { set(.off) }
         } message: {
@@ -147,18 +159,20 @@ struct OfflineSettingsView: View {
 
     private var storageBlock: some View {
         let list = Double(status.bytes)
-        let saved = Double(usage.bytes)
-        let limit = max(Double(policy.maxBytes), list + saved, 1)
+        let messages = Double(usage.messageBytes)
+        let attachments = Double(usage.attachmentBytes)
+        let limit = Double(policy.maxBytes)
+        let barTotal = max(limit, messages + attachments, 1)
         func size(_ bytes: Double) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(size(list + saved)).font(.system(size: 32, weight: .semibold))
+                Text(size(messages + attachments)).font(.system(size: 32, weight: .semibold))
                 Text("of \(size(limit)) limit").font(.footnote).foregroundStyle(Color.nmMuted)
             }
             GeometryReader { geo in
                 HStack(spacing: 0) {
-                    Rectangle().fill(Color.accentColor).frame(width: geo.size.width * CGFloat(saved / limit))
-                    Rectangle().fill(Color.orange).frame(width: geo.size.width * CGFloat(list / limit))
+                    Rectangle().fill(Color.accentColor).frame(width: geo.size.width * CGFloat(messages / barTotal))
+                    Rectangle().fill(Color.orange).frame(width: geo.size.width * CGFloat(attachments / barTotal))
                     Spacer(minLength: 0)
                 }
                 .background(Color.nmRaised)
@@ -166,11 +180,12 @@ struct OfflineSettingsView: View {
             }
             .frame(height: 10)
             HStack(spacing: 14) {
-                legend(Color.accentColor, (policy.includeAttachments ? "Mail and attachments " : "Conversations ") + size(saved))
-                legend(Color.orange, "List " + size(list))
-                legend(Color.nmRaised, "Free")
+                legend(Color.accentColor, "Messages " + size(messages))
+                legend(Color.orange, "Attachments " + size(attachments))
             }
-            Text(usage.count == 1 ? "1 conversation" : "\(usage.count) conversations")
+            Text("\(usage.conversations) conversations · \(usage.messages) messages · \(usage.attachments) attachments")
+                .font(.footnote).foregroundStyle(Color.nmMuted)
+            Text("Mail list " + size(list))
                 .font(.footnote).foregroundStyle(Color.nmMuted)
         }
         .padding(.vertical, 4)
@@ -236,7 +251,26 @@ struct OfflineSettingsView: View {
     }
 
     @MainActor private func refreshUsage() async {
-        if let value = try? await ConversationCache.shared.usage(session: server.token) { usage = value }
+        do {
+            usage = try await ConversationCache.shared.usage(session: server.token)
+            storageError = nil
+        } catch { storageError = error.localizedDescription }
+    }
+
+    private func clearContent() {
+        changing = true
+        var next = policy
+        next.window = .recent
+        next.save(origin: server.origin)
+        policy = next
+        Task {
+            await sync.stopAndWait()
+            defer { changing = false }
+            do {
+                try await ConversationCache.shared.clearContent(session: server.token)
+                await refreshUsage()
+            } catch { storageError = error.localizedDescription }
+        }
     }
 
     private func set(_ mode: MailIndexMode) {

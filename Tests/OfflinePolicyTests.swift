@@ -14,6 +14,8 @@ final class OfflinePolicyTests: XCTestCase {
 
     func testQueries() {
         var policy = OfflinePolicy()
+        XCTAssertEqual(policy.query(now: now, calendar: calendar), "date:2026-11-04..")
+        policy.window = .recent
         XCTAssertNil(policy.query(now: now, calendar: calendar))
         policy.window = .week
         XCTAssertEqual(policy.query(now: now, calendar: calendar), "date:2026-11-27..")
@@ -28,6 +30,7 @@ final class OfflinePolicyTests: XCTestCase {
 
     func testLimits() {
         var policy = OfflinePolicy()
+        policy.window = .recent
         XCTAssertEqual(policy.maxEntries, 50)
         XCTAssertEqual(policy.maxBytes, 25 * 1024 * 1024)
         policy.window = .month
@@ -42,6 +45,25 @@ final class OfflinePolicyTests: XCTestCase {
         XCTAssertEqual(policy.window, .month)
         XCTAssertEqual(policy.limitMB, 1000)
         XCTAssertTrue(policy.attachmentsWifiOnly)
+    }
+
+    func testReplacementStoreDropsSavedConversationAndAttachment() async throws {
+        let session = UUID().uuidString
+        let cache = ConversationCache.shared
+        try await cache.observe(revision: "first:3", session: session)
+        try await cache.store(Data("fixture".utf8), threadID: "thread", session: session)
+        try await cache.storeAttachment(Data([1, 2, 3]), threadID: "thread", messageID: "test@example.test", index: 0, session: session)
+
+        try await cache.observe(revision: "first:4", session: session)
+        let retained = try await cache.usage(session: session)
+        XCTAssertEqual(retained.conversations, 1)
+        XCTAssertEqual(retained.attachmentBytes, 3)
+
+        try await cache.observe(revision: "replacement:1", session: session)
+        let cleared = try await cache.usage(session: session)
+        XCTAssertEqual(cleared.conversations, 0)
+        XCTAssertEqual(cleared.attachments, 0)
+        try await cache.clear(session: session)
     }
 
     func testAttachmentsWaitForWiFiButMailDoesNot() {

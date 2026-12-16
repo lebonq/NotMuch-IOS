@@ -37,10 +37,43 @@ actor ConversationCache {
     /// Manifests in memory by session hash; `flush` writes them.
     private var manifests: [String: OfflineManifest] = [:]
 
-    func usage(session: String) throws -> (count: Int, bytes: Int) {
+    struct Usage {
+        var conversations = 0
+        var messages = 0
+        var messageBytes = 0
+        var attachments = 0
+        var attachmentBytes = 0
+    }
+
+    func usage(session: String) throws -> Usage {
         let all = try files(session: session)
         let attachments = try attachmentFiles(session: session)
-        return (all.count, all.reduce(0) { $0 + $1.size } + attachments.reduce(0) { $0 + $1.size })
+        var usage = Usage()
+        usage.conversations = all.count
+        usage.messageBytes = all.reduce(0) { $0 + $1.size }
+        usage.attachments = attachments.count
+        usage.attachmentBytes = attachments.reduce(0) { $0 + $1.size }
+        for entry in all {
+            if let cached = decoded[entry.url], cached.date == entry.date {
+                usage.messages += cached.conversation.messages.count
+            } else if let data = try? Data(contentsOf: entry.url),
+                      let conversation = try? MailServer.decode(MailConversation.self, from: data) {
+                usage.messages += conversation.messages.count
+            }
+        }
+        return usage
+    }
+
+    /// Cache identities are per device session and notmuch database UUID.
+    func observe(revision: String, session: String) throws {
+        guard !invalidated.contains(hash(session)),
+              let uuid = revision.split(separator: ":", maxSplits: 1).first.map(String.init) else { return }
+        let previous = read(String.self, name: "database.json", session: session)
+            ?? manifest(session: session).revision?.split(separator: ":", maxSplits: 1).first.map(String.init)
+        if let previous, previous != uuid { try clear(session: session) }
+        if previous != uuid || read(String.self, name: "database.json", session: session) == nil {
+            try write(uuid, name: "database.json", session: session)
+        }
     }
 
     // MARK: Conversations
@@ -266,13 +299,22 @@ actor ConversationCache {
         try clear(session: session)
     }
 
-    func clear(session: String) throws {
+    func clearContent(session: String) throws {
         decoded = [:]
         manifests[hash(session)] = nil
-        UserDefaults.standard.removeObject(forKey: listingOrderKey(session))
-        let folders = [directory(for: session), indexDirectory(for: session), attachmentDirectory(for: session)]
-        for url in folders where FileManager.default.fileExists(atPath: url.path) {
+        let manifest = indexDirectory(for: session).appending(path: "manifest.json")
+        let paths = [directory(for: session), attachmentDirectory(for: session), manifest]
+        for url in paths where FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    func clear(session: String) throws {
+        try clearContent(session: session)
+        UserDefaults.standard.removeObject(forKey: listingOrderKey(session))
+        let index = indexDirectory(for: session)
+        if FileManager.default.fileExists(atPath: index.path) {
+            try FileManager.default.removeItem(at: index)
         }
     }
 
