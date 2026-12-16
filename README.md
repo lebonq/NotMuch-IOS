@@ -37,8 +37,10 @@ selectable plain text. Expand other messages or reveal quoted text as needed.
 The server's reading preference decides whether an opened unread message is
 marked read immediately, after two seconds, or never.
 
-Compose saves versioned drafts on the server. If a draft changed on another
-device, the app shows which fields differ and lets you keep the server version
+Compose saves versioned drafts on the server. With incomplete-draft support on
+the server, you can save a draft before choosing an account or adding recipients
+and reopen it from **Drafts and outbox**. If a draft changed on another device,
+the app shows which fields differ and lets you keep the server version
 or your edits. After **Send**, **Undo send** stays available while the server's
 undo delay runs. A delivery whose response was lost stays in Outbox for review
 and blocks new sends until reviewed. Retrying an uncertain delivery requires

@@ -64,6 +64,39 @@ final class MailContractTests: XCTestCase {
         XCTAssertNil(body["status"])
     }
 
+    func testIncompleteDraftEncodesForSaveAndReopensWithoutRecipients() throws {
+        let fields = DraftFields(
+            version: 8, account: nil, to: "", cc: "", bcc: "", subject: "",
+            body: "Work in progress", bodyFormat: "plain"
+        )
+        let update = try MailServer.json(fields)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: update) as? [String: Any])
+        XCTAssertNil(body["account"])
+        XCTAssertEqual(body["version"] as? Int, 8)
+        XCTAssertEqual(body["to"] as? String, "")
+        XCTAssertEqual(body["cc"] as? String, "")
+        XCTAssertEqual(body["bcc"] as? String, "")
+        XCTAssertEqual(body["subject"] as? String, "")
+        XCTAssertEqual(body["body"] as? String, "Work in progress")
+        XCTAssertEqual(body["body_format"] as? String, "plain")
+
+        let reply = Data("""
+        {
+          "id":"draft","version":9,"account":null,"to":"","cc":"","bcc":"","subject":"",
+          "body":"Work in progress","body_format":"plain","attachments":[],"status":"draft","error":null
+        }
+        """.utf8)
+        let reopened = try MailServer.decode(Draft.self, from: reply)
+        var saved = fields
+        saved.version = 9
+        XCTAssertTrue(reopened.editable)
+        XCTAssertEqual(reopened.fields, saved)
+        XCTAssertEqual(SendGate.reason(
+            busy: false, hasConflict: false, editable: reopened.editable, status: reopened.status,
+            recipients: [reopened.fields.to, reopened.fields.cc, reopened.fields.bcc].joined(separator: " ")
+        ), "Add a recipient")
+    }
+
     func testRecipientSuggestionRetainsQuotedDisplayNameAndPriorAddress() {
         let input = RecipientInput("\"Doe, Jane\" <jane@example.test>, ali")
         XCTAssertEqual(input.query, "ali")
