@@ -33,7 +33,7 @@ final class MailLayoutTests: XCTestCase {
         """
         view.loadHTMLString(MailLayout.document(html: html, imageSources: "data:"), baseURL: nil)
         await fulfillment(of: [ready], timeout: 10)
-        let result = try await view.evaluateJavaScript("""
+        let script = """
         (function() {
           const table = document.querySelector('table');
           const cells = table.rows[0].cells;
@@ -45,10 +45,26 @@ final class MailLayoutTests: XCTestCase {
           const zoomed = Number(document.documentElement.style.zoom);
           window.__notmuchUserZoom(1);
           window.__notmuchFit(800);
-          return width <= 375 && scale === 1 && sameRow && zoomed === 1.5 &&
-                 table.getBoundingClientRect().width === 640;
+          return [width, scale, sameRow, zoomed, table.getBoundingClientRect().width];
         })()
-        """, in: nil, in: .defaultClient)
-        XCTAssertEqual(result as? Bool, true)
+        """
+        let evaluated = expectation(description: "Reader returned layout measurements")
+        view.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+            defer { evaluated.fulfill() }
+            do {
+                let measurements = try XCTUnwrap(try result.get() as? [NSNumber])
+                guard measurements.count == 5 else {
+                    return XCTFail("Expected five layout measurements, got \(measurements)")
+                }
+                XCTAssertLessThanOrEqual(measurements[0].doubleValue, 375)
+                XCTAssertEqual(measurements[1].doubleValue, 1)
+                XCTAssertTrue(measurements[2].boolValue)
+                XCTAssertEqual(measurements[3].doubleValue, 1.5)
+                XCTAssertEqual(measurements[4].doubleValue, 640)
+            } catch {
+                XCTFail("Could not read layout measurements: \(error)")
+            }
+        }
+        await fulfillment(of: [evaluated], timeout: 10)
     }
 }
