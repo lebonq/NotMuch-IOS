@@ -64,6 +64,30 @@ final class MailContractTests: XCTestCase {
         XCTAssertNil(body["status"])
     }
 
+    func testIncompleteDraftSavePreservesEmptyAddressAndSubjectFields() throws {
+        let fields = DraftFields(
+            version: 8, account: nil, to: "", cc: "", bcc: "",
+            subject: "", body: "Work in progress", bodyFormat: "plain"
+        )
+        let encoded = try MailServer.json(fields)
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertNil(payload["account"])
+        for field in ["to", "cc", "bcc", "subject"] {
+            XCTAssertEqual(payload[field] as? String, "", field)
+        }
+
+        payload["id"] = "draft"
+        payload["version"] = 9
+        payload["account"] = NSNull()
+        payload["status"] = "draft"
+        payload["attachments"] = [String]()
+        let saved = try MailServer.decode(Draft.self, from: JSONSerialization.data(withJSONObject: payload))
+        var expected = fields
+        expected.version = 9
+        XCTAssertEqual(saved.fields, expected)
+        XCTAssertTrue(saved.editable)
+    }
+
     func testRecipientSuggestionRetainsQuotedDisplayNameAndPriorAddress() {
         let input = RecipientInput("\"Doe, Jane\" <jane@example.test>, ali")
         XCTAssertEqual(input.query, "ali")
