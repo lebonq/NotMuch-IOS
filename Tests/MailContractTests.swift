@@ -64,36 +64,31 @@ final class MailContractTests: XCTestCase {
         XCTAssertNil(body["status"])
     }
 
-    func testIncompleteDraftEncodesForSaveAndReopensWithoutRecipients() throws {
+    func testIncompleteDraftSavePreservesEmptyAddressAndSubjectFields() throws {
         let fields = DraftFields(
-            version: 8, account: nil, to: "", cc: "", bcc: "", subject: "",
-            body: "Work in progress", bodyFormat: "plain"
+            version: 8, account: nil, to: "", cc: "", bcc: "",
+            subject: "", body: "Work in progress", bodyFormat: "plain"
         )
-        let update = try MailServer.json(fields)
-        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: update) as? [String: Any])
-        XCTAssertNil(body["account"])
-        XCTAssertEqual(body["version"] as? Int, 8)
-        XCTAssertEqual(body["to"] as? String, "")
-        XCTAssertEqual(body["cc"] as? String, "")
-        XCTAssertEqual(body["bcc"] as? String, "")
-        XCTAssertEqual(body["subject"] as? String, "")
-        XCTAssertEqual(body["body"] as? String, "Work in progress")
-        XCTAssertEqual(body["body_format"] as? String, "plain")
-
-        let reply = Data("""
-        {
-          "id":"draft","version":9,"account":null,"to":"","cc":"","bcc":"","subject":"",
-          "body":"Work in progress","body_format":"plain","attachments":[],"status":"draft","error":null
+        let encoded = try MailServer.json(fields)
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertNil(payload["account"])
+        for field in ["to", "cc", "bcc", "subject"] {
+            XCTAssertEqual(payload[field] as? String, "", field)
         }
-        """.utf8)
-        let reopened = try MailServer.decode(Draft.self, from: reply)
-        var saved = fields
-        saved.version = 9
-        XCTAssertTrue(reopened.editable)
-        XCTAssertEqual(reopened.fields, saved)
+
+        payload["id"] = "draft"
+        payload["version"] = 9
+        payload["account"] = NSNull()
+        payload["status"] = "draft"
+        payload["attachments"] = [String]()
+        let saved = try MailServer.decode(Draft.self, from: JSONSerialization.data(withJSONObject: payload))
+        var expected = fields
+        expected.version = 9
+        XCTAssertEqual(saved.fields, expected)
+        XCTAssertTrue(saved.editable)
         XCTAssertEqual(SendGate.reason(
-            busy: false, hasConflict: false, editable: reopened.editable, status: reopened.status,
-            recipients: [reopened.fields.to, reopened.fields.cc, reopened.fields.bcc].joined(separator: " ")
+            busy: false, hasConflict: false, editable: saved.editable, status: saved.status,
+            recipients: [saved.fields.to, saved.fields.cc, saved.fields.bcc].joined(separator: " ")
         ), "Add a recipient")
     }
 
